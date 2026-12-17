@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,6 +19,8 @@ type Check struct {
 	Name    string `yaml:"name"`
 	Run     string `yaml:"run"`
 	Timeout string `yaml:"timeout,omitempty"`
+	// Required checks always run, whatever profile a change picks.
+	Required bool `yaml:"required,omitempty"`
 }
 
 // Hooks are commands run after a change is submitted or landed.
@@ -33,7 +36,10 @@ type Config struct {
 	BranchPrefix string  `yaml:"branch_prefix"`
 	WorktreeDir  string  `yaml:"worktree_dir"`
 	Checks       []Check `yaml:"checks"`
-	Hooks        Hooks   `yaml:"hooks"`
+	// Profiles are named sets of checks, e.g. quick: [test].
+	Profiles       map[string][]string `yaml:"profiles,omitempty"`
+	DefaultProfile string              `yaml:"default_profile,omitempty"`
+	Hooks          Hooks               `yaml:"hooks"`
 }
 
 func (c Check) timeout() time.Duration {
@@ -68,6 +74,16 @@ worktree_dir: ../%s-worktrees
 #   - name: vet
 #     run: go vet ./...
 checks: []
+
+# Profiles are named sets of checks. A change picks one with
+# `+"`markline start --profile quick`"+` or `+"`markline verify --profile quick`"+`.
+# A check marked `+"`required: true`"+` runs whatever profile is picked.
+# Without profiles, every check runs.
+# Example:
+# profiles:
+#   quick: [test]
+#   full: [test, vet]
+# default_profile: full
 
 # Hooks run after submit or land and get a JSON summary on standard input.
 # Use them to hand a change off to Obsidian or Aletheia. They need approval too.
@@ -111,5 +127,71 @@ func LoadConfig(root string) (*Config, error) {
 		}
 		seen[ch.Name] = true
 	}
+	for name, list := range c.Profiles {
+		if len(list) == 0 {
+			return nil, fmt.Errorf("profile %q in config.yaml has no checks", name)
+		}
+		for _, n := range list {
+			if !seen[n] {
+				return nil, fmt.Errorf("profile %q in config.yaml names check %q, which isn't under checks:", name, n)
+			}
+		}
+	}
+	if c.DefaultProfile != "" && c.Profiles[c.DefaultProfile] == nil {
+		return nil, fmt.Errorf("default_profile %q in config.yaml isn't under profiles:", c.DefaultProfile)
+	}
 	return &c, nil
+}
+
+// SelectChecks works out which checks a change runs. A list of names wins,
+// then a profile, then default_profile, then every check. Required checks
+// are always added. The result keeps the order of config.yaml.
+func (c *Config) SelectChecks(profile string, only []string) ([]Check, error) {
+	byName := map[string]bool{}
+	for _, ch := range c.Checks {
+		byName[ch.Name] = true
+	}
+	var names []string
+	switch {
+	case len(only) > 0:
+		for _, n := range only {
+			if !byName[n] {
+				return nil, fmt.Errorf("there's no check named %q in config.yaml", n)
+			}
+		}
+		names = only
+	case profile != "":
+		list, ok := c.Profiles[profile]
+		if !ok {
+			return nil, fmt.Errorf("there's no profile named %q in config.yaml%s", profile, c.profileHint())
+		}
+		names = list
+	case c.DefaultProfile != "":
+		names = c.Profiles[c.DefaultProfile]
+	default:
+		return append([]Check(nil), c.Checks...), nil
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	var out []Check
+	for _, ch := range c.Checks {
+		if want[ch.Name] || ch.Required {
+			out = append(out, ch)
+		}
+	}
+	return out, nil
+}
+
+func (c *Config) profileHint() string {
+	if len(c.Profiles) == 0 {
+		return " (no profiles are set up)"
+	}
+	var names []string
+	for n := range c.Profiles {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return " (profiles: " + strings.Join(names, ", ") + ")"
 }

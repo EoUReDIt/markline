@@ -24,6 +24,8 @@ type StartOptions struct {
 	Actor      string // human, claude, codex, ...
 	NoWorktree bool   // track the change on the current branch instead
 	MemoryRefs []string
+	Profile    string   // named set of checks from config.yaml
+	OnlyChecks []string // or an explicit list of check names
 }
 
 // Start creates a change entry and, by default, a branch and worktree for it.
@@ -33,6 +35,14 @@ func (l *Ledger) Start(opts StartOptions) (*Entry, error) {
 	}
 	if opts.Actor == "" {
 		opts.Actor = "human"
+	}
+	if opts.Profile != "" && len(opts.OnlyChecks) > 0 {
+		return nil, errors.New("pick a profile or a list of checks, not both")
+	}
+	if opts.Profile != "" || len(opts.OnlyChecks) > 0 {
+		if _, err := l.Config.SelectChecks(opts.Profile, opts.OnlyChecks); err != nil {
+			return nil, err
+		}
 	}
 	unlock, err := l.Lock()
 	if err != nil {
@@ -51,6 +61,8 @@ func (l *Ledger) Start(opts StartOptions) (*Entry, error) {
 		Status:     StatusActive,
 		Actor:      opts.Actor,
 		MemoryRefs: opts.MemoryRefs,
+		Profile:    opts.Profile,
+		OnlyChecks: opts.OnlyChecks,
 		Created:    now(),
 	}
 
@@ -297,14 +309,21 @@ func (l *Ledger) Verify(id string) (*Entry, []CheckRun, error) {
 	if len(l.Config.Checks) == 0 {
 		return nil, nil, errors.New("no checks are set up: add some under `checks:` in .changes/config.yaml, then run `markline trust approve`")
 	}
+	checks, err := l.Config.SelectChecks(e.Profile, e.OnlyChecks)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w; pick others with `markline verify %s --profile NAME`", e.ID, err, e.ID)
+	}
+	if len(checks) == 0 {
+		return nil, nil, fmt.Errorf("%s has no checks to run", e.ID)
+	}
 	ts, err := LoadTrust(l.Root)
 	if err != nil {
 		return nil, nil, err
 	}
 	var untrusted []CommandStatus
-	for _, c := range ConfiguredCommands(l.Config, ts) {
-		if c.Kind == "check" && !c.Trusted {
-			untrusted = append(untrusted, c)
+	for _, c := range checks {
+		if !ts.IsTrusted(c.Run) {
+			untrusted = append(untrusted, CommandStatus{Kind: "check", Name: c.Name, Command: c.Run, SHA256: CommandHash(c.Run)})
 		}
 	}
 	if len(untrusted) > 0 {
@@ -318,7 +337,7 @@ func (l *Ledger) Verify(id string) (*Entry, []CheckRun, error) {
 	dir := l.worktreeAbs(e)
 	var runs []CheckRun
 	allPassed := true
-	for _, c := range l.Config.Checks {
+	for _, c := range checks {
 		r := runCheck(dir, c)
 		runs = append(runs, r)
 		if !r.Passed {
@@ -340,6 +359,9 @@ func (l *Ledger) Verify(id string) (*Entry, []CheckRun, error) {
 			fmt.Fprintf(&md, "```text\n%s\n```\n\n", lastLines(out, 30))
 		}
 	}
+	if label := checkPlanLabel(e); label != "" {
+		md.WriteString("_Checks picked: " + label + "._\n\n")
+	}
 	e.Body = replaceBlock(e.Body, checksStart, checksEnd, md.String(), "Verification")
 	if allPassed {
 		e.Status = StatusVerified
@@ -358,6 +380,63 @@ func (l *Ledger) Verify(id string) (*Entry, []CheckRun, error) {
 	return e, runs, l.AppendEvent(Event{ID: e.ID, Event: "verified", Detail: map[string]any{
 		"passed": allPassed, "head_sha": e.HeadSHA, "exit_codes": results,
 	}})
+}
+
+func checkPlanLabel(e *Entry) string {
+	switch {
+	case len(e.OnlyChecks) > 0:
+		return "only " + strings.Join(e.OnlyChecks, ", ") + " (plus any required checks)"
+	case e.Profile != "":
+		return "profile " + e.Profile
+	}
+	return ""
+}
+
+// CheckPlan lists the names of the checks a change will run.
+func (l *Ledger) CheckPlan(e *Entry) ([]string, error) {
+	checks, err := l.Config.SelectChecks(e.Profile, e.OnlyChecks)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, c := range checks {
+		names = append(names, c.Name)
+	}
+	return names, nil
+}
+
+// SetChecks picks which checks a change runs: a profile, or a list of
+// names. Changing the choice undoes an earlier verify.
+func (l *Ledger) SetChecks(id, profile string, only []string) (*Entry, error) {
+	if profile != "" && len(only) > 0 {
+		return nil, errors.New("pick a profile or a list of checks, not both")
+	}
+	if _, err := l.Config.SelectChecks(profile, only); err != nil {
+		return nil, err
+	}
+	unlock, err := l.Lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	e, err := l.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireOpen(e); err != nil {
+		return nil, err
+	}
+	if e.Profile == profile && strings.Join(e.OnlyChecks, ",") == strings.Join(only, ",") {
+		return e, nil
+	}
+	e.Profile, e.OnlyChecks = profile, only
+	if e.Status == StatusVerified || e.Status == StatusSubmitted {
+		e.Status, e.VerifiedHash = StatusActive, ""
+	}
+	if err := l.Save(e); err != nil {
+		return nil, err
+	}
+	return e, l.AppendEvent(Event{ID: e.ID, Event: "checks_picked", Detail: map[string]any{"profile": profile, "only": only}})
 }
 
 func runCheck(dir string, c Check) CheckRun {

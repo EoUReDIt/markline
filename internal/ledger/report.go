@@ -23,6 +23,7 @@ type AgentContext struct {
 	Insertions   int           `json:"insertions"`
 	Deletions    int           `json:"deletions"`
 	Checks       []CheckResult `json:"checks"`
+	CheckPlan    []string      `json:"check_plan"`
 	MemoryRefs   []string      `json:"memory_refs"`
 	Intent       string        `json:"intent"`
 	NextStep     string        `json:"next_step"`
@@ -43,11 +44,15 @@ func (l *Ledger) Context(id string) (*AgentContext, error) {
 	if err != nil {
 		return nil, err
 	}
+	plan, err := l.CheckPlan(e)
+	if err != nil {
+		plan = []string{}
+	}
 	return &AgentContext{
 		ID: e.ID, Title: e.Title, Status: e.Status, Actor: e.Actor,
 		Branch: e.Branch, BaseBranch: e.BaseBranch, WorkIn: l.worktreeAbs(e),
 		FilesTouched: nonNil(e.FilesTouched), Insertions: e.Insertions, Deletions: e.Deletions,
-		Checks: e.Checks, MemoryRefs: nonNil(e.MemoryRefs), Intent: section(e.Body, "Intent"),
+		Checks: e.Checks, CheckPlan: plan, MemoryRefs: nonNil(e.MemoryRefs), Intent: section(e.Body, "Intent"),
 		NextStep: NextStep(e), Rules: agentRules, EntryPath: e.Path,
 	}, nil
 }
@@ -60,6 +65,9 @@ func (c *AgentContext) Markdown() string {
 	fmt.Fprintf(&b, "- Branch: `%s` (lands into `%s`)\n", c.Branch, c.BaseBranch)
 	fmt.Fprintf(&b, "- Work in: `%s`\n", c.WorkIn)
 	fmt.Fprintf(&b, "- Entry: `%s`\n", c.EntryPath)
+	if len(c.CheckPlan) > 0 {
+		fmt.Fprintf(&b, "- Checks that verify runs: %s\n", strings.Join(c.CheckPlan, ", "))
+	}
 	if len(c.MemoryRefs) > 0 {
 		fmt.Fprintf(&b, "- Memory: %s\n", strings.Join(c.MemoryRefs, ", "))
 	}

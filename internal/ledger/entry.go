@@ -44,6 +44,8 @@ type Entry struct {
 	FilesTouched []string      `yaml:"files_touched" json:"files_touched"`
 	Insertions   int           `yaml:"insertions" json:"insertions"`
 	Deletions    int           `yaml:"deletions" json:"deletions"`
+	Profile      string        `yaml:"profile,omitempty" json:"profile,omitempty"`
+	OnlyChecks   []string      `yaml:"only_checks,omitempty" json:"only_checks,omitempty"`
 	Checks       []CheckResult `yaml:"checks" json:"checks"`
 	VerifiedHash string        `yaml:"verified_fingerprint,omitempty" json:"verified_fingerprint,omitempty"`
 	LandedSHA    string        `yaml:"landed_sha,omitempty" json:"landed_sha,omitempty"`

@@ -20,6 +20,8 @@ Ids are `CHG-` plus at least three digits and are never reused.
 | `head_sha` | string | Latest commit in the worktree at the last sync |
 | `files_touched` | list | Paths changed compared with `base_sha`, including new uncommitted files |
 | `insertions`, `deletions` | int | Line counts (binary files count as 0) |
+| `profile` | string | Optional. Which profile from `config.yaml` this change runs |
+| `only_checks` | list | Optional. Check names this change runs instead of a profile (required checks are added) |
 | `checks` | list | Last verify results: `name`, `command_sha256`, `exit_code`, `passed`, `ran_at`, `duration_ms` |
 | `verified_fingerprint` | string | SHA-256 of the change's content at the last passing verify. Submit and land compare against it |
 | `landed_sha` | string | `HEAD` of the base branch right after landing |
@@ -46,7 +48,7 @@ merge cleanly:
 ```
 
 Events: `created`, `migrated`, `synced`, `verified`, `submitted`, `landed`,
-`abandoned`, `renumbered` and `worktree_restored` (from `doctor --fix`), `hook_on_submit`, `hook_on_land`, and `turned_off` / `turned_on`
+`abandoned`, `checks_picked`, `renumbered` and `worktree_restored` (from `doctor --fix`), `hook_on_submit`, `hook_on_land`, and `turned_off` / `turned_on`
 (these two use `-` as the id because they're about the whole repo).
 
 A `migrated` entry's `detail` holds `source` (`worktree` or `branch`), `worktree`, `base_sha` and the
@@ -68,6 +70,12 @@ checks:
   - name: test
     run: go test ./...
     timeout: 10m      # optional, default 10m
+    required: true    # optional; runs whatever profile is picked
+  - name: vet
+    run: go vet ./...
+profiles:             # optional named sets of checks
+  quick: [vet]
+default_profile: quick  # optional; without it every check runs
 hooks:
   on_submit: ""
   on_land: ""

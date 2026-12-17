@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
 	"github.com/EoUReDIt/markline/internal/ledger"
@@ -42,8 +43,12 @@ Work on a change
       --actor NAME             Who is doing it (human, claude, codex...)
       --memory REF             Link to a note in Obsidian or Aletheia (repeatable)
       --no-worktree            Track it on the current branch instead
+      --profile NAME           Run this set of checks (see profiles: in config.yaml)
+      --checks a,b             Or run only these checks (required ones always run)
   sync [ID]                  Record which files the change touched
   verify [ID]                Run the approved checks and record the results
+      --profile NAME / --checks a,b   Change which checks this change runs
+      --all-checks             Go back to the default checks
   submit [ID]                Mark a verified change ready to land
   land ID                    Merge it into the base branch (people only)
       --no-commit              Don't commit the ledger files afterwards
@@ -139,7 +144,7 @@ func run(args []string, out io.Writer) error {
 			return nil
 		})
 	case "verify":
-		return withID(l, "verify", rest, func(id string, _ bool) error { return cmdVerify(l, id, out) })
+		return cmdVerifyArgs(l, rest, out)
 	case "submit":
 		return withID(l, "submit", rest, func(id string, _ bool) error {
 			e, warnings, err := l.Submit(id)
@@ -238,6 +243,8 @@ func cmdStart(l *ledger.Ledger, args []string, out io.Writer) error {
 	intent := fs.String("intent", "", "")
 	actor := fs.String("actor", "", "")
 	noWT := fs.Bool("no-worktree", false, "")
+	profile := fs.String("profile", "", "")
+	checks := fs.String("checks", "", "")
 	asJSON := fs.Bool("json", false, "")
 	var memory multiFlag
 	fs.Var(&memory, "memory", "")
@@ -248,7 +255,8 @@ func cmdStart(l *ledger.Ledger, args []string, out io.Writer) error {
 	if *actor == "" {
 		*actor = os.Getenv("MARKLINE_ACTOR")
 	}
-	e, err := l.Start(ledger.StartOptions{Title: title, Intent: *intent, Actor: *actor, NoWorktree: *noWT, MemoryRefs: memory})
+	e, err := l.Start(ledger.StartOptions{Title: title, Intent: *intent, Actor: *actor, NoWorktree: *noWT, MemoryRefs: memory,
+		Profile: *profile, OnlyChecks: splitList(*checks)})
 	if err != nil {
 		return err
 	}
@@ -267,6 +275,53 @@ func cmdStart(l *ledger.Ledger, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "  branch:   %s (no worktree)\n\nMake your change, then run `markline verify %s`.\n", e.Branch, e.ID)
 	}
 	return nil
+}
+
+func cmdVerifyArgs(l *ledger.Ledger, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	profile := fs.String("profile", "", "")
+	checks := fs.String("checks", "", "")
+	all := fs.Bool("all-checks", false, "")
+	if err := fs.Parse(reorder(args, map[string]bool{"all-checks": true})); err != nil {
+		return err
+	}
+	return withID(l, "verify", fs.Args(), func(id string, _ bool) error {
+		if *profile != "" || *checks != "" || *all {
+			e, err := l.SetChecks(id, *profile, splitList(*checks))
+			if err != nil {
+				return err
+			}
+			id = e.ID
+		}
+		return cmdVerify(l, id, out)
+	})
+}
+
+// skippedChecks lists configured checks that this change didn't run.
+func skippedChecks(l *ledger.Ledger, e *ledger.Entry) []string {
+	ran := map[string]bool{}
+	for _, c := range e.Checks {
+		ran[c.Name] = true
+	}
+	var out []string
+	for _, c := range l.Config.Checks {
+		if !ran[c.Name] {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+// splitList turns "test, vet" into ["test", "vet"].
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func cmdVerify(l *ledger.Ledger, id string, out io.Writer) error {
@@ -312,6 +367,21 @@ func cmdLand(l *ledger.Ledger, args []string, out io.Writer) error {
 		return errors.New("landing must be done by a person in a terminal, so it can't run from a script or an agent")
 	}
 	fmt.Fprintf(out, "%s: %s\n  %d files (+%d / -%d), branch %s -> %s\n", e.ID, e.Title, len(e.FilesTouched), e.Insertions, e.Deletions, e.Branch, e.BaseBranch)
+	var ran []string
+	for _, c := range e.Checks {
+		mark := "passed"
+		if !c.Passed {
+			mark = "FAILED"
+		}
+		ran = append(ran, c.Name+" "+mark)
+	}
+	if len(ran) == 0 {
+		ran = []string{"none"}
+	}
+	fmt.Fprintf(out, "  checks: %s\n", strings.Join(ran, ", "))
+	if skipped := skippedChecks(l, e); len(skipped) > 0 {
+		fmt.Fprintf(out, "  not run for this change: %s\n", strings.Join(skipped, ", "))
+	}
 	if !confirm(out, fmt.Sprintf("Land %s into %s?", e.ID, e.BaseBranch)) {
 		fmt.Fprintln(out, "Not landed.")
 		return nil
@@ -503,6 +573,21 @@ func cmdDoctor(args []string, out io.Writer) error {
 			}
 			fmt.Fprintf(out, "  %-6s %-12s %s  [%s]\n", cmd.Kind, cmd.Name, cmd.Command, mark)
 		}
+		if len(c.Required) > 0 {
+			fmt.Fprintf(out, "  always run     %s\n", strings.Join(c.Required, ", "))
+		}
+		names := make([]string, 0, len(c.Profiles))
+		for n := range c.Profiles {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			def := ""
+			if n == c.Default {
+				def = " (default)"
+			}
+			fmt.Fprintf(out, "  profile %-6s %s%s\n", n, strings.Join(c.Profiles[n], ", "), def)
+		}
 		fmt.Fprintln(out)
 	}
 	if probs, ok := report["problems"].([]ledger.Problem); ok {
@@ -606,6 +691,9 @@ type cfgInfo struct {
 	WorktreeDir  string                 `json:"worktree_dir"`
 	WorktreeAbs  string                 `json:"worktree_dir_full"`
 	Commands     []ledger.CommandStatus `json:"commands"`
+	Profiles     map[string][]string    `json:"profiles"`
+	Default      string                 `json:"default_profile,omitempty"`
+	Required     []string               `json:"required_checks"`
 }
 
 func configReport(l *ledger.Ledger) cfgInfo {
@@ -618,6 +706,15 @@ func configReport(l *ledger.Ledger) cfgInfo {
 	}
 	if c.Commands == nil {
 		c.Commands = []ledger.CommandStatus{}
+	}
+	c.Profiles, c.Default, c.Required = l.Config.Profiles, l.Config.DefaultProfile, []string{}
+	if c.Profiles == nil {
+		c.Profiles = map[string][]string{}
+	}
+	for _, ch := range l.Config.Checks {
+		if ch.Required {
+			c.Required = append(c.Required, ch.Name)
+		}
 	}
 	return c
 }

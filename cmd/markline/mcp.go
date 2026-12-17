@@ -63,14 +63,16 @@ func schema(props map[string]any, required ...string) map[string]any {
 var mcpTools = []mcpTool{
 	{Name: "markline_start", Description: "Start a change. Creates a branch and a separate worktree folder; do all edits for this change in the returned work_in folder.",
 		InputSchema: schema(map[string]any{
-			"title":  map[string]any{"type": "string", "description": "Short title, e.g. Fix login timeout"},
-			"intent": map[string]any{"type": "string", "description": "What the change is for, in a sentence or two"},
-			"memory": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Links to notes (Obsidian or Aletheia)"},
+			"title":   map[string]any{"type": "string", "description": "Short title, e.g. Fix login timeout"},
+			"intent":  map[string]any{"type": "string", "description": "What the change is for, in a sentence or two"},
+			"memory":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Links to notes (Obsidian or Aletheia)"},
+			"profile": map[string]any{"type": "string", "description": "Named set of checks from config.yaml; leave out for the default"},
 		}, "title")},
 	{Name: "markline_sync", Description: "Record which files the change has touched so far.",
 		InputSchema: schema(map[string]any{"id": idProp()})},
 	{Name: "markline_verify", Description: "Run the checks a person approved for this repo and record the results. Commit your work first.",
-		InputSchema: schema(map[string]any{"id": idProp()})},
+		InputSchema: schema(map[string]any{"id": idProp(),
+			"profile": map[string]any{"type": "string", "description": "Switch this change to another named set of checks first"}})},
 	{Name: "markline_submit", Description: "Mark a verified change as ready for a person to land. Fails if files changed since verify.",
 		InputSchema: schema(map[string]any{"id": idProp()})},
 	{Name: "markline_context", Description: "Get a change's summary: where to work, files touched, check results, next step and the rules.",
@@ -193,11 +195,12 @@ var mcpWrites = map[string]bool{"markline_start": true, "markline_sync": true, "
 
 func callTool(name string, raw json.RawMessage, actor string) (string, error) {
 	var a struct {
-		ID     string   `json:"id"`
-		Title  string   `json:"title"`
-		Intent string   `json:"intent"`
-		Memory []string `json:"memory"`
-		All    bool     `json:"all"`
+		ID      string   `json:"id"`
+		Title   string   `json:"title"`
+		Intent  string   `json:"intent"`
+		Memory  []string `json:"memory"`
+		All     bool     `json:"all"`
+		Profile string   `json:"profile"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -230,7 +233,7 @@ func callTool(name string, raw json.RawMessage, actor string) (string, error) {
 	}
 	switch name {
 	case "markline_start":
-		e, err := l.Start(ledger.StartOptions{Title: a.Title, Intent: a.Intent, Actor: actor, MemoryRefs: a.Memory})
+		e, err := l.Start(ledger.StartOptions{Title: a.Title, Intent: a.Intent, Actor: actor, MemoryRefs: a.Memory, Profile: a.Profile})
 		if err != nil {
 			return "", err
 		}
@@ -246,6 +249,11 @@ func callTool(name string, raw json.RawMessage, actor string) (string, error) {
 		}
 		return fmt.Sprintf("%s: %d files touched (+%d / -%d): %s", e.ID, len(e.FilesTouched), e.Insertions, e.Deletions, strings.Join(e.FilesTouched, ", ")), nil
 	case "markline_verify":
+		if a.Profile != "" {
+			if _, err := l.SetChecks(id, a.Profile, nil); err != nil {
+				return "", err
+			}
+		}
 		e, runs, err := l.Verify(id)
 		if err != nil {
 			return "", err

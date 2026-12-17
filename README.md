@@ -23,6 +23,7 @@ It's one small `.exe` with no installer and nothing running in the background.
 - [How it works](#how-it-works)
 - [Setup on Windows](#setup-on-windows)
 - [Daily use](#daily-use)
+- [Check profiles](#check-profiles)
 - [Bring in existing branches and worktrees](#bring-in-existing-branches-and-worktrees)
 - [Turning Markline off and on](#turning-markline-off-and-on)
 - [Diagnosing problems](#diagnosing-problems)
@@ -207,6 +208,35 @@ Other commands:
 When you run a command inside a change's worktree, you can leave out the id.
 
 **Tip:** commit your work before `verify`. `land` won't merge uncommitted files, and committing after `verify` is fine because Markline compares file contents, not commit ids.
+
+---
+
+## Check profiles
+
+By default `verify` runs every check in `config.yaml`. To run a smaller set for some changes, add profiles:
+
+```yaml
+checks:
+  - name: test
+    run: go test ./...
+    required: true      # always runs, whatever profile is picked
+  - name: vet
+    run: go vet ./...
+  - name: e2e
+    run: npm run e2e
+    timeout: 20m
+profiles:
+  quick: [vet]
+  full: [vet, e2e]
+default_profile: full
+```
+
+- `markline start "Fix typo" --profile quick` picks a profile for that change. `--checks vet,e2e` picks checks by name instead.
+- `markline verify --profile full` switches an existing change, and `--all-checks` goes back to the default. Switching after a verify means you have to verify again.
+- Only the checks a change runs need to be approved.
+- `land` shows which checks ran and which didn't, before it asks you.
+
+Anyone who can run Markline, agents included, can pick a smaller profile. Mark the checks you never want skipped as `required: true`.
 
 ---
 
@@ -396,7 +426,6 @@ Still to come:
 
 - **Desktop window** with Wails (still Go) to browse changes and approve or land with buttons
 - **SQLite read cache** (gitignored) for fast search once a repo has 1,000+ changes
-- Per-change check selection and check profiles
 - Ready-made hook scripts for Aletheia
 - Plain-English checkpoints, Git Clerk style, for people new to Git
 

@@ -265,3 +265,87 @@ func TestDoctorFix(t *testing.T) {
 		t.Fatalf("second run: %+v", fixes)
 	}
 }
+
+const profileChecks = `checks:
+  - name: git
+    run: git --version
+    required: true
+  - name: ok
+    run: git status --short
+  - name: broken
+    run: git definitely-not-a-command
+profiles:
+  quick: [ok]
+  full: [ok, broken]
+default_profile: full
+`
+
+func TestCheckProfiles(t *testing.T) {
+	root := newRepo(t)
+	l := setupLedger(t, root, profileChecks)
+
+	// The default profile includes a failing check.
+	e, err := l.Start(StartOptions{Title: "Default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, _ := l.CheckPlan(e); strings.Join(plan, ",") != "git,ok,broken" {
+		t.Fatalf("default plan: %v", plan)
+	}
+	e, runs, err := l.Verify(e.ID)
+	if err != nil || e.Status != StatusActive || len(runs) != 3 {
+		t.Fatalf("default verify: %v %s %d", err, e.Status, len(runs))
+	}
+
+	// Switching to quick keeps the required check and passes.
+	if _, err := l.SetChecks(e.ID, "quick", nil); err != nil {
+		t.Fatal(err)
+	}
+	e, runs, err = l.Verify(e.ID)
+	if err != nil || e.Status != StatusVerified || len(runs) != 2 || runs[0].Name != "git" || runs[1].Name != "ok" {
+		t.Fatalf("quick verify: %v %s %+v", err, e.Status, runs)
+	}
+	if !strings.Contains(e.Body, "Checks picked: profile quick") {
+		t.Fatalf("body doesn't say which checks were picked:\n%s", e.Body)
+	}
+
+	// Changing the pick after verify undoes the verify.
+	e, err = l.SetChecks(e.ID, "", []string{"broken"})
+	if err != nil || e.Status != StatusActive || e.VerifiedHash != "" {
+		t.Fatalf("set checks after verify: %v %+v", err, e)
+	}
+
+	// Bad names are refused before anything is made.
+	if _, err := l.Start(StartOptions{Title: "x", Profile: "nope"}); err == nil || !strings.Contains(err.Error(), "profiles: full, quick") {
+		t.Fatalf("unknown profile: %v", err)
+	}
+	if _, err := l.Start(StartOptions{Title: "x", OnlyChecks: []string{"lint"}}); err == nil {
+		t.Fatal("unknown check accepted")
+	}
+	if es, _ := l.Entries(); len(es) != 1 {
+		t.Fatalf("a refused start left an entry behind: %d", len(es))
+	}
+
+	// Only the picked checks need approval.
+	e2, err := l.Start(StartOptions{Title: "Quick one", Profile: "quick"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts, _ := LoadTrust(root)
+	ts.Revoke("git definitely-not-a-command")
+	ts.Save()
+	if _, _, err := l.Verify(e2.ID); err != nil {
+		t.Fatalf("an unapproved check outside the profile blocked verify: %v", err)
+	}
+}
+
+func TestConfigRejectsBadProfiles(t *testing.T) {
+	root := newRepo(t)
+	setupLedger(t, root, passingChecks)
+	cfg := filepath.Join(root, LedgerDir, "config.yaml")
+	data, _ := os.ReadFile(cfg)
+	writeFile(t, cfg, string(data)+"profiles:\n  quick: [lint]\n")
+	if _, err := Open(root); err == nil || !strings.Contains(err.Error(), `"lint"`) {
+		t.Fatalf("bad profile accepted: %v", err)
+	}
+}
