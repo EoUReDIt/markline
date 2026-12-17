@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 <#
 .SYNOPSIS
   Builds Markline release files on your own PC. No GitHub Actions involved.
@@ -11,12 +12,15 @@
 
   Everything goes into dist\<version>\. Nothing is uploaded or pushed.
 
+  Needs PowerShell 7 (pwsh). It stops with a clear message if it's started
+  from the old Windows PowerShell 5.1 (powershell.exe).
+
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.1.0
+  pwsh -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.1.0
 
 .EXAMPLE
   # Also create a local Git tag v0.1.0 (you push it yourself afterwards)
-  powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.1.0 -Tag
+  pwsh -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.1.0 -Tag
 #>
 param(
     [Parameter(Mandatory = $true)]

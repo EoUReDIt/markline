@@ -119,18 +119,21 @@ Here is everything you install, what it is and where it goes. Nothing else is in
 | --- | --- | --- | --- | --- |
 | **Git for Windows** | 2.31 or newer (latest is fine) | Markline drives Git for branches, worktrees and diffs | `winget install --id Git.Git -e` | `C:\Program Files\Git` |
 | **Go** | 1.26 or newer (built and tested with 1.27.5) | Only needed to build Markline from source | `winget install --id GoLang.Go -e` | `C:\Program Files\Go`. Downloaded libraries are cached in `%USERPROFILE%\go\pkg\mod` |
-| PowerShell | Windows PowerShell 5.1 (comes with Windows) or PowerShell 7 | Runs the release script | Already installed | |
+| **PowerShell 7** (`pwsh`) | 7.0 or newer | Runs the release script and the example hooks. Markline uses `pwsh`, not the older Windows PowerShell 5.1 (`powershell.exe`) | `winget install --id Microsoft.PowerShell -e` | `C:\Program Files\PowerShell\7` |
 
 If you only want to *use* Markline, you need Git and a built `markline.exe`. You don't need Go.
 
-Check what you have:
+Check what you have (run these in pwsh):
 
 ```powershell
 git --version
 go version
+pwsh --version
 ```
 
-To remove them later: `winget uninstall --id GoLang.Go -e` and `winget uninstall --id Git.Git -e`. To clear Go's download cache: `go clean -modcache`.
+All the Windows commands in this README are written for PowerShell 7 (`pwsh`). Checks and hooks in `config.yaml` start through `cmd.exe`, which is part of Windows, so to run a PowerShell script from one, write `pwsh -NoProfile -File script.ps1`.
+
+To remove them later: `winget uninstall --id GoLang.Go -e`, `winget uninstall --id Git.Git -e` and `winget uninstall --id Microsoft.PowerShell -e`. To clear Go's download cache: `go clean -modcache`.
 
 ### Build it
 
@@ -411,8 +414,8 @@ In `config.yaml`:
 
 ```yaml
 hooks:
-  on_submit: powershell -NoProfile -File scripts/notify.ps1
-  on_land: powershell -NoProfile -File scripts/to-obsidian.ps1
+  on_submit: pwsh -NoProfile -File scripts/notify.ps1
+  on_land: pwsh -NoProfile -File scripts/to-obsidian.ps1
 ```
 
 Hooks need approval like checks (`markline trust approve`). Each hook runs from the repo root with a 1-minute limit and gets a JSON summary on standard input:
@@ -446,7 +449,7 @@ The environment variables `MARKLINE_EVENT` and `MARKLINE_ID` are also set. An ex
 There's no automatic build. You run one script on your PC:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.1.0
+pwsh -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.1.0
 ```
 
 `-ExecutionPolicy Bypass` applies to that one run only. It doesn't change your system's settings.
@@ -462,7 +465,7 @@ Add `-Tag` to also create a local Git tag `v0.1.0`. It doesn't push anything. To
 
 From WSL, `sh scripts/release.sh 0.1.0 [--tag]` does the same.
 
-To check a download: `Get-FileHash markline-0.1.0-windows-amd64.exe` in PowerShell, then compare with `SHA256SUMS.txt`.
+To check a download: `Get-FileHash markline-0.1.0-windows-amd64.exe` in pwsh, then compare with `SHA256SUMS.txt`.
 
 ---
 

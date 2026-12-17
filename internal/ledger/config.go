@@ -89,7 +89,7 @@ checks: []
 # Use them to hand a change off to Obsidian or Aletheia. They need approval too.
 # Example:
 # hooks:
-#   on_land: powershell -NoProfile -File scripts/to-obsidian.ps1
+#   on_land: pwsh -NoProfile -File scripts/to-obsidian.ps1
 hooks: {}
 `, baseBranch, repoName)
 }

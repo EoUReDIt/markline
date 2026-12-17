@@ -22,7 +22,7 @@ Then in `.changes/config.yaml`:
 
 ```yaml
 hooks:
-  on_land: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/to-obsidian.ps1
+  on_land: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/to-obsidian.ps1
 ```
 
 and approve it with `markline trust approve`.
