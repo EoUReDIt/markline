@@ -252,6 +252,7 @@ The switch is stored in `.git/markline/state.json`, so it applies to this copy o
 | `markline doctor --env` | This program's version and build, the Go version it was built with, your system, and whether Git is installed and new enough (2.31+). Works outside a repo too |
 | `markline doctor --config` | The settings Markline is actually using, with each check and hook and whether it's approved |
 | `markline doctor --all` | All three |
+| `markline doctor --fix` | Repairs what's safe to repair: gives the newer of two changes that share an id the next free id, renames entry files that don't match their id, makes a deleted worktree folder again from its branch, removes merge-conflict marker lines from `events.jsonl`, and rebuilds `MAP.md`. It never deletes a branch, commit or entry and never approves a command. Review with `git diff`, then commit |
 | `--debug` on any command | Prints every Git command Markline runs, the folder, how long it took and whether it worked. `MARKLINE_DEBUG=1` does the same |
 
 Add `--json` to `status` and `doctor` to get JSON (plain `doctor --json` gives the list of problems, as before).
@@ -368,7 +369,6 @@ Not in v0.1 yet:
 - **MCP server** (`markline mcp`) with about 5 tools (start, sync, verify, submit, context), so agents call Markline directly
 - **Desktop window** with Wails (still Go) to browse changes and approve or land with buttons
 - **SQLite read cache** (gitignored) for fast search once a repo has 1,000+ changes
-- `doctor --fix` to repair duplicate ids automatically
 - Per-change check selection and check profiles
 - Ready-made hook scripts for Aletheia
 - Plain-English checkpoints, Git Clerk style, for people new to Git

@@ -215,7 +215,7 @@ func (l *Ledger) Doctor() ([]Problem, error) {
 		}
 		e.Path = filepath.ToSlash(filepath.Join(LedgerDir, "entries", name))
 		if !strings.HasPrefix(name, e.ID+"-") && name != e.ID+".md" {
-			probs = append(probs, Problem{"warning", fmt.Sprintf("%s holds id %s; the file name doesn't match", name, e.ID), "rename the file so it starts with " + e.ID})
+			probs = append(probs, Problem{"warning", fmt.Sprintf("%s holds id %s; the file name doesn't match", name, e.ID), "run `markline doctor --fix`, or rename the file so it starts with " + e.ID})
 		}
 		ids[e.ID] = append(ids[e.ID], name)
 		entries = append(entries, e)
@@ -228,7 +228,7 @@ func (l *Ledger) Doctor() ([]Problem, error) {
 	for _, id := range idList {
 		if len(ids[id]) > 1 {
 			probs = append(probs, Problem{"error", fmt.Sprintf("%s is used by %d files: %s", id, len(ids[id]), strings.Join(ids[id], ", ")),
-				"this happens when two branches each made a change; give one of them a new id (edit its `id:` and file name to the next free number)"})
+				"this happens when two branches each made a change; run `markline doctor --fix` to give the newer one the next free id"})
 		}
 	}
 
@@ -254,7 +254,7 @@ func (l *Ledger) Doctor() ([]Problem, error) {
 		}
 		if _, err := os.Stat(abs); err != nil {
 			probs = append(probs, Problem{"error", fmt.Sprintf("%s is %s but its worktree folder is gone (%s)", e.ID, e.Status, e.Worktree),
-				fmt.Sprintf("run `git worktree prune`, then `git worktree add %s %s` to bring it back, or `markline abandon %s`", e.Worktree, e.Branch, e.ID)})
+				fmt.Sprintf("run `markline doctor --fix` to make it again from branch %s, or `markline abandon %s`", e.Branch, e.ID)})
 		} else if !known[abs] {
 			probs = append(probs, Problem{"warning", fmt.Sprintf("%s's folder %s exists but Git doesn't list it as a worktree", e.ID, e.Worktree), "check the folder; run `git worktree list`"})
 		}
@@ -276,7 +276,7 @@ func (l *Ledger) Doctor() ([]Problem, error) {
 		return nil, err
 	}
 	for _, n := range bad {
-		probs = append(probs, Problem{"warning", fmt.Sprintf("events.jsonl line %d is not valid JSON", n), "this is often a leftover merge conflict marker; delete that line"})
+		probs = append(probs, Problem{"warning", fmt.Sprintf("events.jsonl line %d is not valid JSON", n), "this is often a leftover merge conflict marker; `markline doctor --fix` removes those"})
 	}
 
 	ts, err := LoadTrust(l.Root)

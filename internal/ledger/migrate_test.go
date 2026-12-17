@@ -198,3 +198,70 @@ func TestGitVersionOK(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorFix(t *testing.T) {
+	root := newRepo(t)
+	l := setupLedger(t, root, passingChecks)
+	e, err := l.Start(StartOptions{Title: "One"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := WorktreePath(l, e)
+
+	// A second change that got the same id on another branch.
+	dup, _ := l.Get("CHG-001")
+	dup.Title, dup.Branch, dup.Worktree = "Two", "chg/other", ""
+	dup.Created = "2999-01-01T00:00:00Z"
+	dup.Body = strings.Replace(dup.Body, "# CHG-001: One", "# CHG-001: Two", 1)
+	data, err := dup.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, LedgerDir, "entries", "CHG-001-two.md"), string(data))
+
+	// A merge conflict left in the log, and a deleted worktree folder.
+	logPath := filepath.Join(root, LedgerDir, "events.jsonl")
+	old, _ := os.ReadFile(logPath)
+	writeFile(t, logPath, "<<<<<<< HEAD\n"+string(old)+"=======\n>>>>>>> other\n")
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+
+	fixes, err := l.FixProblems()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := 0
+	for _, f := range fixes {
+		if f.Done {
+			done++
+		}
+	}
+	if done != 3 {
+		t.Fatalf("fixes: %+v", fixes)
+	}
+	two, err := l.Get("CHG-002")
+	if err != nil || two.Title != "Two" || !strings.HasPrefix(two.Body, "# CHG-002: Two") {
+		t.Fatalf("renumbered entry: %+v %v", two, err)
+	}
+	if one, _ := l.Get("CHG-001"); one == nil || one.Title != "One" {
+		t.Fatalf("original lost its id: %+v", one)
+	}
+	if _, err := os.Stat(filepath.Join(root, LedgerDir, "entries", "CHG-001-two.md")); !os.IsNotExist(err) {
+		t.Fatal("old duplicate file still there")
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("worktree not restored: %v", err)
+	}
+	probs, err := l.Doctor()
+	if err != nil || len(probs) != 0 {
+		t.Fatalf("doctor after fix: %v %+v", err, probs)
+	}
+	if next, _ := l.NextID(); next != "CHG-003" {
+		t.Fatalf("next id %s", next)
+	}
+	// A second run has nothing to do.
+	if fixes, _ := l.FixProblems(); len(fixes) != 0 {
+		t.Fatalf("second run: %+v", fixes)
+	}
+}

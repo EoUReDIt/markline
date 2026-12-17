@@ -73,6 +73,7 @@ Turn on and off, and diagnose
       --env                    Check Git, Go and this program
       --config                 Show the settings Markline is using
       --all                    All of the above
+      --fix                    Repair what can be repaired safely
 
 Add --json to list, show, context, log, doctor, status, migrate and trust.
 Add --debug (or set MARKLINE_DEBUG=1) to print every Git command Markline runs.
@@ -415,9 +416,13 @@ func cmdDoctor(args []string, out io.Writer) error {
 	env := fs.Bool("env", false, "")
 	cfg := fs.Bool("config", false, "")
 	all := fs.Bool("all", false, "")
+	fix := fs.Bool("fix", false, "")
 	asJSON := fs.Bool("json", false, "")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *fix {
+		return cmdDoctorFix(*asJSON, out)
 	}
 	ledgerChecks := *all || (!*env && !*cfg)
 	if *all {
@@ -502,6 +507,53 @@ func cmdDoctor(args []string, out io.Writer) error {
 		for _, p := range probs {
 			fmt.Fprintf(out, "  [%s] %s\n        fix: %s\n", p.Severity, p.Message, p.Fix)
 		}
+	}
+	return nil
+}
+
+func cmdDoctorFix(asJSON bool, out io.Writer) error {
+	l, err := ledger.Open(".")
+	if err != nil {
+		return err
+	}
+	if err := l.RequireOn(); err != nil {
+		return err
+	}
+	fixes, err := l.FixProblems()
+	if err != nil {
+		return err
+	}
+	probs, err := l.Doctor()
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		if fixes == nil {
+			fixes = []ledger.Fix{}
+		}
+		if probs == nil {
+			probs = []ledger.Problem{}
+		}
+		return writeJSON(out, map[string]any{"fixes": fixes, "remaining": probs})
+	}
+	if len(fixes) == 0 {
+		fmt.Fprintln(out, "Nothing needed fixing automatically.")
+	}
+	for _, f := range fixes {
+		mark := "fixed"
+		if !f.Done {
+			mark = "not fixed"
+		}
+		fmt.Fprintf(out, "[%s] %s\n        %s\n", mark, f.Problem, f.Detail)
+	}
+	if len(probs) > 0 {
+		fmt.Fprintln(out, "\nStill to do by hand:")
+		for _, p := range probs {
+			fmt.Fprintf(out, "  [%s] %s\n        fix: %s\n", p.Severity, p.Message, p.Fix)
+		}
+	}
+	if len(fixes) > 0 {
+		fmt.Fprintln(out, "\nThe changes are in .changes/. Look them over with `git diff`, then commit them.")
 	}
 	return nil
 }

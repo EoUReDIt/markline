@@ -46,7 +46,7 @@ merge cleanly:
 ```
 
 Events: `created`, `migrated`, `synced`, `verified`, `submitted`, `landed`,
-`abandoned`, `hook_on_submit`, `hook_on_land`, and `turned_off` / `turned_on`
+`abandoned`, `renumbered` and `worktree_restored` (from `doctor --fix`), `hook_on_submit`, `hook_on_land`, and `turned_off` / `turned_on`
 (these two use `-` as the id because they're about the whole repo).
 
 A `migrated` entry's `detail` holds `source` (`worktree` or `branch`), `worktree`, `base_sha` and the
