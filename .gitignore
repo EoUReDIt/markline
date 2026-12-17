@@ -1,0 +1,5 @@
+# Build output from scripts/release.ps1 and scripts/release.sh
+/dist/
+# Local test binaries
+/markline
+/markline.exe

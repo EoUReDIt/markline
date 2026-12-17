@@ -1,0 +1,325 @@
+# Markline
+
+Markline is a Git-native Markdown change ledger for a solo developer and the AI agents working with them.
+
+Every change to your code gets its own Markdown file in `.changes/`, with:
+
+- its own branch and Git worktree, so agents don't step on each other or on you
+- a record of which files it touched, filled in by Markline from `git diff`
+- the results of your tests and other checks, which only run after you approve each exact command (SHA-256 trust gate)
+- a short summary agents can read (`markline context`)
+- hooks that hand the change off to Obsidian, Aletheia or any other notes tool when it's submitted or landed
+
+Markline only tracks *how code changes*. Long-term memory and the "why" behind decisions belong in your notes tool. A change can link to those notes with `--memory`.
+
+It's one small `.exe` with no installer and nothing running in the background.
+
+> Status: v0.1, the first working version. The command-line tool is complete and tested. An MCP server and a desktop window are planned (see [Roadmap](#roadmap)).
+
+---
+
+## Contents
+
+- [How it works](#how-it-works)
+- [Setup on Windows](#setup-on-windows)
+- [Daily use](#daily-use)
+- [For AI agents](#for-ai-agents)
+- [Hooks: Obsidian and Aletheia handoff](#hooks-obsidian-and-aletheia-handoff)
+- [Building a release by hand](#building-a-release-by-hand)
+- [No CI on purpose](#no-ci-on-purpose)
+- [Dependencies](#dependencies)
+- [Roadmap](#roadmap)
+
+---
+
+## How it works
+
+```text
+your-repo/
+├── .changes/                       <- the ledger, committed to Git
+│   ├── config.yaml                 <- your checks, hooks and branch settings
+│   ├── entries/
+│   │   ├── CHG-001-add-login.md    <- one Markdown file per change
+│   │   └── CHG-002-fix-timeout.md
+│   ├── events.jsonl                <- append-only log, one JSON line per event
+│   └── MAP.md                      <- which folders each landed change touched
+└── ...your code...
+
+your-repo-worktrees/                <- next to your repo, not inside it
+└── CHG-002-fix-timeout/            <- a full checkout on branch chg/chg-002-fix-timeout
+```
+
+A change moves through these states:
+
+```text
+start -> active -> verify (all checks pass) -> verified -> submit -> submitted -> land -> landed
+                     \-> a check fails: stays active                    \-> or: abandon
+```
+
+- **start** makes the entry, a branch `chg/chg-NNN-title` and a worktree folder for it.
+- **sync** reads `git diff` in the worktree and writes the files touched and line counts into the entry. It never edits code.
+- **verify** syncs, then runs every check in `config.yaml` inside the worktree and records pass or fail, exit codes and the last lines of output.
+- **submit** marks a verified change as ready. It refuses if any file changed after the checks ran.
+- **land** is for people only. It merges the branch into your base branch, removes the worktree, deletes the merged branch, updates `MAP.md` and commits the ledger files.
+
+Each entry looks like this:
+
+```markdown
+---
+id: CHG-002
+title: Fix login timeout
+status: verified
+actor: claude
+branch: chg/chg-002-fix-login-timeout
+base_branch: main
+worktree: ../myapp-worktrees/CHG-002-fix-login-timeout
+base_sha: 3f1c...
+head_sha: 9a7e...
+files_touched:
+  - src/auth.go
+insertions: 12
+deletions: 3
+checks:
+  - name: test
+    command_sha256: 5b2e...
+    exit_code: 0
+    passed: true
+    ...
+memory_refs:
+  - '[[Architecture/Auth]]'
+---
+
+# CHG-002: Fix login timeout
+
+## Intent
+...
+## Diff summary
+...
+## Verification
+...
+## Notes
+(yours, Markline won't touch this section)
+```
+
+Markline writes the part between `---` lines (the frontmatter) and the Diff summary and Verification blocks. The Intent and Notes sections are yours to write. The full format is in [docs/FORMAT.md](docs/FORMAT.md).
+
+---
+
+## Setup on Windows
+
+Here is everything you install, what it is and where it goes. Nothing else is installed.
+
+| Tool | Version | Why | How to install | Where it goes |
+| --- | --- | --- | --- | --- |
+| **Git for Windows** | 2.31 or newer (latest is fine) | Markline drives Git for branches, worktrees and diffs | `winget install --id Git.Git -e` | `C:\Program Files\Git` |
+| **Go** | 1.26 or newer (built and tested with 1.27.5) | Only needed to build Markline from source | `winget install --id GoLang.Go -e` | `C:\Program Files\Go`. Downloaded libraries are cached in `%USERPROFILE%\go\pkg\mod` |
+| PowerShell | Windows PowerShell 5.1 (comes with Windows) or PowerShell 7 | Runs the release script | Already installed | |
+
+If you only want to *use* Markline, you need Git and a built `markline.exe`. You don't need Go.
+
+Check what you have:
+
+```powershell
+git --version
+go version
+```
+
+To remove them later: `winget uninstall --id GoLang.Go -e` and `winget uninstall --id Git.Git -e`. To clear Go's download cache: `go clean -modcache`.
+
+### Build it
+
+```powershell
+git clone https://github.com/EoUReDIt/markline
+cd markline
+go test ./...
+go build -o markline.exe ./cmd/markline
+.\markline.exe version
+```
+
+The first build downloads one library (see [Dependencies](#dependencies)) into Go's cache.
+
+### Put it on your PATH (optional)
+
+Copy `markline.exe` to a folder you keep for tools, for example `C:\Tools`, then add that folder to your user PATH: Start > "Edit environment variables for your account" > Path > Edit > New > `C:\Tools`. Open a new terminal afterwards.
+
+### WSL
+
+Inside WSL (Fedora or Ubuntu), install Go and Git with your package manager (`sudo dnf install golang git` or `sudo apt install golang git`), or use the `linux-amd64` file from a release. Use the Linux build for repos that live inside WSL, and the `.exe` for repos on your Windows drives.
+
+---
+
+## Daily use
+
+```powershell
+cd C:\code\myapp
+markline init
+```
+
+Open `.changes\config.yaml` and add your checks, for example:
+
+```yaml
+checks:
+  - name: test
+    run: go test ./...
+    timeout: 10m
+  - name: lint
+    run: npm run lint
+```
+
+Approve them. You'll see each exact command and its SHA-256 and answer y or n. If you later edit a command, it stops being approved until you approve it again.
+
+```powershell
+markline trust approve
+git add .changes
+git commit -m "Add Markline ledger"
+```
+
+Then for each change:
+
+```powershell
+markline start "Fix login timeout" --intent "Users get logged out after 5 minutes"
+cd ..\myapp-worktrees\CHG-001-fix-login-timeout
+# ...edit code, or let an agent work here...
+git add -A
+git commit -m "Fix login timeout"
+markline verify          # runs your checks inside this worktree
+markline submit          # optional: marks it ready for review
+cd ..\..\myapp
+markline land CHG-001    # you confirm, it merges into main
+```
+
+Other commands:
+
+| Command | What it does |
+| --- | --- |
+| `markline list` | Open changes. `--all` includes landed and abandoned ones, `--status verified` filters |
+| `markline show CHG-001` | Print the entry |
+| `markline context CHG-001` | Short summary for an agent (`--json` for JSON) |
+| `markline log [CHG-001]` | The event history |
+| `markline doctor` | Finds duplicate ids, missing worktrees, broken log lines and unapproved commands, and tells you how to fix each |
+| `markline abandon CHG-001` | Close without landing. Keeps the branch so nothing is lost. `--force` also discards uncommitted files in the worktree |
+| `markline start "..." --no-worktree` | Track a quick change on your current branch without a separate worktree |
+| `markline map` | Rebuild `.changes/MAP.md` |
+
+When you run a command inside a change's worktree, you can leave out the id.
+
+**Tip:** commit your work before `verify`. `land` won't merge uncommitted files, and committing after `verify` is fine because Markline compares file contents, not commit ids.
+
+---
+
+## For AI agents
+
+Give your agent these rules (they're also printed by `markline context`):
+
+1. Start with `markline start "title" --actor claude --json` (or let a person start it) and work only in the `work_in` folder it returns.
+2. Never edit files under `.changes/` by hand. Markline refuses to land a branch that changed them.
+3. Run `markline sync` after edits and `markline verify` before submitting.
+4. Run `markline submit` when checks pass.
+5. Only a person approves commands (`markline trust approve`) and lands changes (`markline land`). Both refuse to run unless a person is typing in a terminal.
+
+Set `MARKLINE_ACTOR=claude` (or `codex`, etc.) in the agent's environment to label its changes automatically.
+
+**What the trust gate does and doesn't do:** Approvals are stored in `.git/markline/trust.json`, which is never committed, so cloning a repo never brings approvals with it. `approve` and `land` need an interactive terminal, which stops an agent that uses Markline normally. Markline isn't a sandbox. An agent with full shell access to your machine could still edit files directly, so keep using your agent's own permission settings as well.
+
+---
+
+## Hooks: Obsidian and Aletheia handoff
+
+In `config.yaml`:
+
+```yaml
+hooks:
+  on_submit: powershell -NoProfile -File scripts/notify.ps1
+  on_land: powershell -NoProfile -File scripts/to-obsidian.ps1
+```
+
+Hooks need approval like checks (`markline trust approve`). Each hook runs from the repo root with a 1-minute limit and gets a JSON summary on standard input:
+
+```json
+{
+  "event": "land",
+  "id": "CHG-002",
+  "title": "Fix login timeout",
+  "status": "landed",
+  "actor": "claude",
+  "branch": "chg/chg-002-fix-login-timeout",
+  "base_branch": "main",
+  "head_sha": "9a7e...",
+  "landed_sha": "c41d...",
+  "files_touched": ["src/auth.go"],
+  "insertions": 12,
+  "deletions": 3,
+  "checks_passed": true,
+  "memory_refs": ["[[Architecture/Auth]]"],
+  "entry_path": ".changes/entries/CHG-002-fix-login-timeout.md"
+}
+```
+
+The environment variables `MARKLINE_EVENT` and `MARKLINE_ID` are also set. An example script that appends to an Obsidian daily note is in [docs/hooks.md](docs/hooks.md). If a hook fails, Markline prints a note but the change still lands.
+
+---
+
+## Building a release by hand
+
+There's no automatic build. You run one script on your PC:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.1.0
+```
+
+`-ExecutionPolicy Bypass` applies to that one run only. It doesn't change your system's settings.
+
+The script:
+
+1. checks Go and Git are installed
+2. runs `go vet` and `go test`, and stops if anything fails
+3. builds `markline-0.1.0-windows-amd64.exe`, `markline-0.1.0-windows-arm64.exe` and `markline-0.1.0-linux-amd64` into `dist\0.1.0\`, with the version, commit and build date stamped in (`markline version` shows them)
+4. writes `SHA256SUMS.txt`
+
+Add `-Tag` to also create a local Git tag `v0.1.0`. It doesn't push anything. To publish, push the tag (`git push origin v0.1.0`), then on GitHub open **Releases > Draft a new release**, pick the tag and drag in the files. Making a release this way doesn't use GitHub Actions.
+
+From WSL, `sh scripts/release.sh 0.1.0 [--tag]` does the same.
+
+To check a download: `Get-FileHash markline-0.1.0-windows-amd64.exe` in PowerShell, then compare with `SHA256SUMS.txt`.
+
+---
+
+## No CI on purpose
+
+This repo has no GitHub Actions workflows (no `.github/workflows` folder), so pushing never starts a paid build. Run tests yourself with `go test ./...`, and release with the script above.
+
+The plan is to keep the repo public while it settles, then make it private. Before making it private:
+
+1. Check `.github/workflows` still doesn't exist (delete it if anyone added it).
+2. In the repo on GitHub: **Settings > Actions > General > Actions permissions > Disable actions**.
+3. Then **Settings > General > Danger Zone > Change visibility > Private**.
+
+---
+
+## Dependencies
+
+Markline uses Go's standard library plus one library:
+
+| Module | Version | Why |
+| --- | --- | --- |
+| [`go.yaml.in/yaml/v3`](https://github.com/yaml/go-yaml) | v3.0.6 | Reads and writes YAML frontmatter and `config.yaml` correctly, including tricky titles like `fix: auth`. It's maintained by the YAML organization as the continuation of `gopkg.in/yaml.v3`. |
+
+`go.sum` pins its exact checksum. At runtime Markline also calls `git`, which must be on your PATH.
+
+---
+
+## Roadmap
+
+Not in v0.1 yet:
+
+- **MCP server** (`markline mcp`) with about 5 tools (start, sync, verify, submit, context), so agents call Markline directly
+- **Desktop window** with Wails (still Go) to browse changes and approve or land with buttons
+- **SQLite read cache** (gitignored) for fast search once a repo has 1,000+ changes
+- `doctor --fix` to repair duplicate ids automatically
+- Per-change check selection and check profiles
+- Ready-made hook scripts for Aletheia
+- Plain-English checkpoints, Git Clerk style, for people new to Git
+
+Markline replaces the earlier Git Clerk idea and keeps two of its parts: plain-English messages and the context summary for agents.
+
+The design is inspired by the change and guardrail engine in [Clara](https://github.com/sherwinvishesh/clara), without its team planning and memory features.
