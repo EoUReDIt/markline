@@ -496,7 +496,7 @@ SQLite brings in modules of its own, which are built into the program: `modernc.
 Still to come:
 
 - **Desktop window** with Wails (still Go) to browse changes and approve or land with buttons
-- **Room for very large projects** (hundreds of thousands of changes, like a big online game):
+- **Room for very large projects** (on hold until the owner says to start it; hundreds of thousands of changes, like a big online game):
   - put entries in year and month folders, like `entries/2026/12/`
   - start a new event log each month
   - give each part of a program its own repo and ledger, for example the client, the server and the tools
