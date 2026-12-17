@@ -26,7 +26,7 @@ It's one small `.exe` with no installer and nothing running in the background.
 - [Bring in existing branches and worktrees](#bring-in-existing-branches-and-worktrees)
 - [Turning Markline off and on](#turning-markline-off-and-on)
 - [Diagnosing problems](#diagnosing-problems)
-- [For AI agents](#for-ai-agents)
+- [For AI agents](#for-ai-agents) (including the MCP server)
 - [Hooks: Obsidian and Aletheia handoff](#hooks-obsidian-and-aletheia-handoff)
 - [Building a release by hand](#building-a-release-by-hand)
 - [No CI on purpose](#no-ci-on-purpose)
@@ -273,6 +273,34 @@ Give your agent these rules (they're also printed by `markline context`):
 
 Set `MARKLINE_ACTOR=claude` (or `codex`, etc.) in the agent's environment to label its changes automatically.
 
+### MCP server
+
+`markline mcp` runs Markline as an [MCP](https://modelcontextprotocol.io) server, so an agent can call it directly instead of running shell commands. It uses only Go's standard library and talks over standard input and output.
+
+Tools it offers: `markline_start`, `markline_sync`, `markline_verify`, `markline_submit`, `markline_context`, `markline_list` and `markline_status`. It deliberately has no tool to land, approve commands, turn Markline on or migrate. Those stay with you at the command line. When Markline is turned off in the repo, the tools that write refuse.
+
+Claude Code, run inside your repo:
+
+```powershell
+claude mcp add markline -e MARKLINE_ACTOR=claude -- markline mcp
+```
+
+Any other MCP client, as JSON (use your own repo folder; in JSON every `\` is written `\\`):
+
+```json
+{
+  "mcpServers": {
+    "markline": {
+      "command": "markline",
+      "args": ["mcp", "--repo", "C:\\code\\my-app"],
+      "env": { "MARKLINE_ACTOR": "claude" }
+    }
+  }
+}
+```
+
+If `markline` isn't on your PATH, put the full path to `markline.exe` in `command`.
+
 **What the trust gate does and doesn't do:** Approvals are stored in `.git/markline/trust.json`, which is never committed, so cloning a repo never brings approvals with it. `approve` and `land` need an interactive terminal, which stops an agent that uses Markline normally. Markline isn't a sandbox. An agent with full shell access to your machine could still edit files directly, so keep using your agent's own permission settings as well.
 
 ---
@@ -364,9 +392,8 @@ Markline uses Go's standard library plus one library:
 
 ## Roadmap
 
-Not in v0.1 yet:
+Still to come:
 
-- **MCP server** (`markline mcp`) with about 5 tools (start, sync, verify, submit, context), so agents call Markline directly
 - **Desktop window** with Wails (still Go) to browse changes and approve or land with buttons
 - **SQLite read cache** (gitignored) for fast search once a repo has 1,000+ changes
 - Per-change check selection and check profiles

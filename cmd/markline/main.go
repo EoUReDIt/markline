@@ -65,6 +65,10 @@ Bring in existing work
       --apply                  Do it (without this nothing changes)
       --actor NAME             Who to record as the owner
 
+For AI agents
+  mcp [--repo FOLDER]        Run as an MCP server on stdin/stdout (start, sync,
+                             verify, submit, context, list, status)
+
 Turn on and off, and diagnose
   off [--reason "why"]       Turn Markline off in this repo (reading still works)
   on                         Turn it back on (people only)
@@ -109,6 +113,8 @@ func run(args []string, out io.Writer) error {
 		return cmdInit(out)
 	case "doctor":
 		return cmdDoctor(rest, out)
+	case "mcp":
+		return cmdMCP(rest)
 	}
 
 	l, err := ledger.Open(".")
