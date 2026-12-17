@@ -14,7 +14,7 @@ Markline only tracks *how code changes*. Long-term memory and the "why" behind d
 
 It's one small `.exe` with no installer and nothing running in the background.
 
-> Status: v0.1, the first working version. The command-line tool is complete and tested. An MCP server and a desktop window are planned (see [Roadmap](#roadmap)).
+> Status: v0.1, the first working version. The command-line tool, the MCP server for agents and the search cache are complete and tested. A desktop window is planned (see [Roadmap](#roadmap)).
 
 ---
 
@@ -26,6 +26,7 @@ It's one small `.exe` with no installer and nothing running in the background.
 - [Save points, for people new to Git](#save-points-for-people-new-to-git)
 - [Check profiles](#check-profiles)
 - [Bring in existing branches and worktrees](#bring-in-existing-branches-and-worktrees)
+- [Searching past changes](#searching-past-changes)
 - [Turning Markline off and on](#turning-markline-off-and-on)
 - [Diagnosing problems](#diagnosing-problems)
 - [For AI agents](#for-ai-agents) (including the MCP server)
@@ -288,6 +289,29 @@ After that, imported changes work like any other: `sync`, `verify`, `submit`, `l
 
 ---
 
+## Searching past changes
+
+`markline search` finds changes by the words in their title and notes, by a file or folder they touched, by status or by who made them. It looks through landed and abandoned changes too, so it answers questions like "why did this file change?" or "did someone already try this?".
+
+```powershell
+markline search login timeout             # every word must appear
+markline search --file src\auth           # changes that touched a file or anything in a folder
+markline search --status open --actor claude
+markline search crash --since 2026-12-01 --limit 5 --json
+```
+
+Search uses a small SQLite database, `.git/markline/cache.db`. It lives inside `.git`, so it is never committed and each copy of the repo builds its own. Before every search Markline checks which entry files changed and reads only those again, so results always match the Markdown files. The Markdown files are what counts: the cache only holds copies, and if it's damaged or from an older version of Markline it is thrown away and built again.
+
+| Command | What it does |
+| --- | --- |
+| `markline cache` | Shows where the cache is, its size, and how many changes, files and events it holds |
+| `markline cache rebuild` | Builds it again from the files |
+| `markline cache clear` | Deletes it. The next search builds a new one |
+
+Search only reads, so it works while Markline is turned off. Agents get the same search through the MCP tool `markline_search`, which is the way to connect Markline to Aletheia, Obsidian or any other tool: there's nothing specific to any one app.
+
+---
+
 ## Turning Markline off and on
 
 ```powershell
@@ -334,9 +358,9 @@ Set `MARKLINE_ACTOR=claude` (or `codex`, etc.) in the agent's environment to lab
 
 ### MCP server
 
-`markline mcp` runs Markline as an [MCP](https://modelcontextprotocol.io) server, so an agent can call it directly instead of running shell commands. It uses only Go's standard library and talks over standard input and output.
+`markline mcp` runs Markline as an [MCP](https://modelcontextprotocol.io) server, so an agent can call it directly instead of running shell commands. It talks over standard input and output, so any MCP client can use it.
 
-Tools it offers: `markline_start`, `markline_sync`, `markline_verify`, `markline_submit`, `markline_context`, `markline_list` and `markline_status`. It deliberately has no tool to land, approve commands, turn Markline on or migrate. Those stay with you at the command line. When Markline is turned off in the repo, the tools that write refuse.
+Tools it offers: `markline_start`, `markline_sync`, `markline_verify`, `markline_submit`, `markline_context`, `markline_list`, `markline_search` and `markline_status`. It deliberately has no tool to land, approve commands, turn Markline on or migrate. Those stay with you at the command line. When Markline is turned off in the repo, the tools that write refuse.
 
 Claude Code, run inside your repo:
 
@@ -439,13 +463,16 @@ The plan is to keep the repo public while it settles, then make it private. Befo
 
 ## Dependencies
 
-Markline uses Go's standard library plus one library:
+Markline uses Go's standard library plus two libraries:
 
 | Module | Version | Why |
 | --- | --- | --- |
 | [`go.yaml.in/yaml/v3`](https://github.com/yaml/go-yaml) | v3.0.6 | Reads and writes YAML frontmatter and `config.yaml` correctly, including tricky titles like `fix: auth`. It's maintained by the YAML organization as the continuation of `gopkg.in/yaml.v3`. |
+| [`modernc.org/sqlite`](https://gitlab.com/cznic/sqlite) | v1.64.0 | SQLite (3.54.1, with full-text search) for the search cache. It's written in pure Go, so you don't need a C compiler on Windows and `CGO_ENABLED=0` builds still work. |
 
-`go.sum` pins its exact checksum. At runtime Markline also calls `git`, which must be on your PATH.
+SQLite brings in modules of its own, which are built into the program: `modernc.org/libc` v1.80.1, `modernc.org/mathutil` v1.7.1, `modernc.org/memory` v1.12.1, `golang.org/x/sys` v0.49.0, `github.com/dustin/go-humanize` v1.1.0, `github.com/google/uuid` v1.6.0 and `github.com/remyoudompheng/bigfft`. They make `markline.exe` about 13 MB instead of about 6 MB. Run `go version -m markline.exe` to list exactly what's inside a build.
+
+`go.sum` pins the exact checksum of every one. At runtime Markline also calls `git`, which must be on your PATH.
 
 ---
 
@@ -454,8 +481,8 @@ Markline uses Go's standard library plus one library:
 Still to come:
 
 - **Desktop window** with Wails (still Go) to browse changes and approve or land with buttons
-- **SQLite read cache** (gitignored) for fast search once a repo has 1,000+ changes
-- Ready-made hook scripts for Aletheia
+
+Markline stays a drop-in for any setup: other tools, Aletheia included, connect through the command line (with `--json`) and the MCP server, not through hooks written for one app.
 
 Markline replaces the earlier Git Clerk idea and keeps three of its parts: plain-English messages, save points you can go back to, and the context summary for agents.
 

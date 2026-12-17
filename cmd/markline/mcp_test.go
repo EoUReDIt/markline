@@ -141,11 +141,20 @@ func TestMCPFlow(t *testing.T) {
 	l, _ := ledger.Open(root)
 	l.SetEnabled(false, "pause")
 	res = mcpCall(t, `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"markline_start","arguments":{"title":"x"}}}`,
-		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"markline_status","arguments":{}}}`)
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"markline_status","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"markline_search","arguments":{"file":"notes.txt","status":"submitted"}}}`,
+		`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"markline_search","arguments":{"status":"nope"}}}`)
 	if text, isErr := toolText(t, res[0]); !isErr || !strings.Contains(text, "turned off") {
 		t.Fatalf("start while off: %s", text)
 	}
 	if text, isErr := toolText(t, res[1]); isErr || !strings.Contains(text, `"on": false`) {
 		t.Fatalf("status while off: %s", text)
+	}
+	// Search only reads, so it works while Markline is off.
+	if text, isErr := toolText(t, res[2]); isErr || !strings.Contains(text, `"CHG-001"`) || !strings.Contains(text, `"notes.txt"`) {
+		t.Fatalf("search: %s", text)
+	}
+	if text, isErr := toolText(t, res[3]); !isErr || !strings.Contains(text, "isn't one of") {
+		t.Fatalf("bad search: %s", text)
 	}
 }

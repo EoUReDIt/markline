@@ -62,6 +62,16 @@ Look around
   show ID                    Print a change's entry
   context [ID]               Short summary of a change for an AI agent
   log [ID]                   Show the event log
+  search [words]             Find changes by words, file, status or person
+      --file PATH              Changes that touched this file or folder
+      --status S               active, verified, submitted, landed, abandoned
+                               or open (the first three)
+      --actor NAME             Changes by this person or agent
+      --since 2026-12-01       Changes updated on or after this day
+      --limit N                At most N results (default 20)
+  cache [status]             Show what the search cache holds
+  cache rebuild              Build the search cache again from the files
+  cache clear                Delete the search cache (it rebuilds itself)
   doctor                     Look for problems and suggest fixes
   map                        Rebuild .changes/MAP.md
   version                    Print the version
@@ -82,7 +92,8 @@ Bring in existing work
 
 For AI agents
   mcp [--repo FOLDER]        Run as an MCP server on stdin/stdout (start, sync,
-                             verify, submit, context, list, status)
+                             verify, submit, context, list, search,
+                             status)
 
 Turn on and off, and diagnose
   off [--reason "why"]       Turn Markline off in this repo (reading still works)
@@ -94,7 +105,8 @@ Turn on and off, and diagnose
       --all                    All of the above
       --fix                    Repair what can be repaired safely
 
-Add --json to list, show, context, log, doctor, status, migrate and trust.
+Add --json to list, show, context, log, search, cache, doctor, status,
+migrate and trust.
 Add --debug (or set MARKLINE_DEBUG=1) to print every Git command Markline runs.
 When ID is left out, Markline uses the change whose worktree you are in.
 `
@@ -218,6 +230,10 @@ func run(args []string, out io.Writer) error {
 		return cmdOff(l, rest, out)
 	case "status":
 		return cmdStatus(l, rest, out)
+	case "search", "find":
+		return cmdSearch(l, rest, out)
+	case "cache":
+		return cmdCache(l, rest, out)
 	case "map":
 		if err := l.WriteMap(); err != nil {
 			return err

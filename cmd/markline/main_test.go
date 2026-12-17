@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -51,5 +52,41 @@ func TestDoctorEnvOutsideRepo(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "built with go") {
 		t.Fatalf("doctor --env output:\n%s", buf.String())
+	}
+}
+
+func TestSearchCommand(t *testing.T) {
+	root := mcpRepo(t)
+	var out bytes.Buffer
+	if err := run([]string{"start", "Fix the login page", "--intent", "Button was hidden", "--no-worktree"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(root, "login.html"), []byte("<p>\n"), 0o644)
+	gitT(t, root, "add", "login.html")
+	gitT(t, root, "commit", "-q", "-m", "login")
+	if err := run([]string{"sync"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run([]string{"search", "hidden", "--file", "login.html"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "CHG-001") || !strings.Contains(out.String(), "files: login.html") {
+		t.Fatalf("search output:\n%s", out.String())
+	}
+	out.Reset()
+	if err := run([]string{"search", "--status", "landed"}, &out); err != nil || !strings.Contains(out.String(), "No changes match") {
+		t.Fatalf("empty search: %v\n%s", err, out.String())
+	}
+	if err := run([]string{"search"}, &out); err == nil {
+		t.Fatal("search with nothing to look for should explain itself")
+	}
+	out.Reset()
+	if err := run([]string{"cache", "rebuild"}, &out); err != nil || !strings.Contains(out.String(), "Changes: 1 (1 active)") {
+		t.Fatalf("cache rebuild: %v\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := run([]string{"cache", "clear"}, &out); err != nil || !strings.Contains(out.String(), "Deleted") {
+		t.Fatalf("cache clear: %v\n%s", err, out.String())
 	}
 }

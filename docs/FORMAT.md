@@ -92,3 +92,8 @@ change's worktree.
   never committed.
 - `.git/markline/state.json`: the on/off switch from `markline off` and
   `markline on`. No file means on.
+- `.git/markline/cache.db`: the SQLite search cache (with `-journal` files
+  while it writes). It holds copies of the entries and events only, refreshes
+  itself from the files before each search, and is safe to delete
+  (`markline cache clear`). Nothing reads it except `markline search`,
+  `markline cache` and the MCP tool `markline_search`.

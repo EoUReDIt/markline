@@ -16,12 +16,22 @@ type State struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
-func statePath(root string) (string, error) {
+// LocalDir is the folder for this machine's Markline files, inside the
+// repo's .git folder: never committed, and shared by all its worktrees.
+func LocalDir(root string) (string, error) {
 	common, err := gitCommonDir(root)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(common, "markline", "state.json"), nil
+	return filepath.Join(common, "markline"), nil
+}
+
+func statePath(root string) (string, error) {
+	dir, err := LocalDir(root)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "state.json"), nil
 }
 
 // LoadState reads the switch. Markline is on unless it was turned off.

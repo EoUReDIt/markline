@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/EoUReDIt/markline/internal/cache"
 	"github.com/EoUReDIt/markline/internal/ledger"
 )
 
@@ -80,6 +81,15 @@ var mcpTools = []mcpTool{
 	{Name: "markline_list", Description: "List changes. Open ones by default.",
 		InputSchema: schema(map[string]any{"all": map[string]any{"type": "boolean", "description": "Include landed and abandoned changes"}}),
 		Annotations: map[string]any{"readOnlyHint": true}},
+	{Name: "markline_search", Description: "Search all changes, including landed ones: by words in the title and notes, by a file or folder they touched, by status or by who made them. Use it to find why a file changed or whether someone already tried something.",
+		InputSchema: schema(map[string]any{
+			"text":   map[string]any{"type": "string", "description": "Words to look for; every word must appear"},
+			"file":   map[string]any{"type": "string", "description": "A file or folder path; finds changes that touched it"},
+			"status": map[string]any{"type": "string", "enum": []string{"active", "verified", "submitted", "landed", "abandoned", "open"}},
+			"actor":  map[string]any{"type": "string", "description": "Who made the change"},
+			"since":  map[string]any{"type": "string", "description": "Only changes updated on or after this day, like 2026-12-01"},
+			"limit":  map[string]any{"type": "integer", "description": "At most this many results (default 20)"},
+		}), Annotations: map[string]any{"readOnlyHint": true}},
 	{Name: "markline_status", Description: "Whether Markline is on in this repo, and how many changes are open.",
 		InputSchema: schema(map[string]any{}), Annotations: map[string]any{"readOnlyHint": true}},
 }
@@ -201,13 +211,14 @@ func callTool(name string, raw json.RawMessage, actor string) (string, error) {
 		Memory  []string `json:"memory"`
 		All     bool     `json:"all"`
 		Profile string   `json:"profile"`
+		cache.Query
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return "", fmt.Errorf("bad arguments: %v", err)
 		}
 	}
-	known := name == "markline_list" || name == "markline_status" || name == "markline_context" || mcpWrites[name]
+	known := name == "markline_list" || name == "markline_status" || name == "markline_search" || name == "markline_context" || mcpWrites[name]
 	if !known {
 		return "", fmt.Errorf("%w: %s", errUnknownTool, name)
 	}
@@ -222,7 +233,7 @@ func callTool(name string, raw json.RawMessage, actor string) (string, error) {
 		}
 	}
 	id := a.ID
-	if id == "" && name != "markline_start" && name != "markline_list" && name != "markline_status" {
+	if id == "" && name != "markline_start" && name != "markline_list" && name != "markline_status" && name != "markline_search" {
 		if id, err = currentChange(l); err != nil {
 			return "", errors.New("more than one change is open; pass id")
 		}
@@ -296,6 +307,20 @@ func callTool(name string, raw json.RawMessage, actor string) (string, error) {
 			rows = []map[string]any{}
 		}
 		return toJSON(rows)
+	case "markline_search":
+		c, err := cache.Open(l)
+		if err != nil {
+			return "", err
+		}
+		defer c.Close()
+		results, err := c.Search(a.Query)
+		if err != nil {
+			return "", err
+		}
+		if results == nil {
+			results = []cache.Result{}
+		}
+		return toJSON(results)
 	case "markline_status":
 		st, err := ledger.LoadState(l.Root)
 		if err != nil {

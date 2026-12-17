@@ -118,6 +118,9 @@ func NextStep(e *Entry) string {
 	return "unknown status; run `markline doctor`"
 }
 
+// Section returns the text under a "## heading" in an entry body.
+func Section(body, heading string) string { return section(body, heading) }
+
 func section(body, heading string) string {
 	marker := "## " + heading + "\n"
 	i := strings.Index(body, marker)
