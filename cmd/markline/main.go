@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/EoUReDIt/markline/internal/ledger"
@@ -58,7 +59,23 @@ Look around
   map                        Rebuild .changes/MAP.md
   version                    Print the version
 
-Add --json to list, show, context, log, doctor and trust to get JSON.
+Bring in existing work
+  migrate                    Show which worktrees would become changes
+      --branches               Also include local branches not merged yet
+      --apply                  Do it (without this nothing changes)
+      --actor NAME             Who to record as the owner
+
+Turn on and off, and diagnose
+  off [--reason "why"]       Turn Markline off in this repo (reading still works)
+  on                         Turn it back on (people only)
+  status                     Show whether it's on, and what's open
+  doctor                     Look for problems in the ledger
+      --env                    Check Git, Go and this program
+      --config                 Show the settings Markline is using
+      --all                    All of the above
+
+Add --json to list, show, context, log, doctor, status, migrate and trust.
+Add --debug (or set MARKLINE_DEBUG=1) to print every Git command Markline runs.
 When ID is left out, Markline uses the change whose worktree you are in.
 `
 
@@ -69,7 +86,15 @@ func main() {
 	}
 }
 
+// changesLedger lists the commands that write to the ledger. They refuse
+// to run while Markline is turned off in a repo.
+var changesLedger = map[string]bool{
+	"start": true, "sync": true, "verify": true, "submit": true,
+	"land": true, "abandon": true, "map": true,
+}
+
 func run(args []string, out io.Writer) error {
+	args = stripDebug(args)
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprint(out, usage)
 		return nil
@@ -81,11 +106,18 @@ func run(args []string, out io.Writer) error {
 		return nil
 	case "init":
 		return cmdInit(out)
+	case "doctor":
+		return cmdDoctor(rest, out)
 	}
 
 	l, err := ledger.Open(".")
 	if err != nil {
 		return err
+	}
+	if changesLedger[cmd] {
+		if err := l.RequireOn(); err != nil {
+			return err
+		}
 	}
 	switch cmd {
 	case "start":
@@ -150,8 +182,14 @@ func run(args []string, out io.Writer) error {
 		})
 	case "log":
 		return cmdLog(l, rest, out)
-	case "doctor":
-		return cmdDoctor(l, rest, out)
+	case "migrate":
+		return cmdMigrate(l, rest, out)
+	case "on":
+		return cmdOn(l, out)
+	case "off":
+		return cmdOff(l, rest, out)
+	case "status":
+		return cmdStatus(l, rest, out)
 	case "map":
 		if err := l.WriteMap(); err != nil {
 			return err
@@ -371,26 +409,369 @@ func cmdLog(l *ledger.Ledger, args []string, out io.Writer) error {
 	return nil
 }
 
-func cmdDoctor(l *ledger.Ledger, args []string, out io.Writer) error {
-	asJSON := len(args) > 0 && args[0] == "--json"
-	probs, err := l.Doctor()
-	if err != nil {
+func cmdDoctor(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	env := fs.Bool("env", false, "")
+	cfg := fs.Bool("config", false, "")
+	all := fs.Bool("all", false, "")
+	asJSON := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if asJSON {
+	ledgerChecks := *all || (!*env && !*cfg)
+	if *all {
+		*env, *cfg = true, true
+	}
+
+	report := map[string]any{}
+	var openErr error
+	var l *ledger.Ledger
+	if ledgerChecks || *cfg {
+		l, openErr = ledger.Open(".")
+	}
+	if *env {
+		report["env"] = envReport()
+	}
+	if openErr != nil {
+		if !*env {
+			return openErr
+		}
+		report["ledger_error"] = openErr.Error()
+	}
+	if l != nil && *cfg {
+		report["config"] = configReport(l)
+	}
+	if l != nil && ledgerChecks {
+		probs, err := l.Doctor()
+		if err != nil {
+			return err
+		}
 		if probs == nil {
 			probs = []ledger.Problem{}
 		}
-		return writeJSON(out, probs)
+		report["problems"] = probs
 	}
-	if len(probs) == 0 {
-		fmt.Fprintln(out, "No problems found.")
-		return nil
+
+	if *asJSON {
+		// Plain `doctor --json` keeps its v0.1 shape: a list of problems.
+		if !*env && !*cfg {
+			return writeJSON(out, report["problems"])
+		}
+		return writeJSON(out, report)
 	}
-	for _, p := range probs {
-		fmt.Fprintf(out, "[%s] %s\n        fix: %s\n", p.Severity, p.Message, p.Fix)
+	if e, ok := report["env"].(envInfo); ok {
+		fmt.Fprintln(out, "Environment")
+		fmt.Fprintf(out, "  markline   %s (commit %s, built %s)\n", e.Markline, e.Commit, e.Built)
+		fmt.Fprintf(out, "  built with %s\n", e.GoVersion)
+		fmt.Fprintf(out, "  system     %s/%s\n", e.OS, e.Arch)
+		fmt.Fprintf(out, "  program    %s\n", e.Executable)
+		fmt.Fprintf(out, "  git        %s\n", e.Git)
+		for _, p := range e.Problems {
+			fmt.Fprintf(out, "  [%s] %s\n        fix: %s\n", p.Severity, p.Message, p.Fix)
+		}
+		fmt.Fprintln(out)
+	}
+	if msg, ok := report["ledger_error"].(string); ok {
+		fmt.Fprintf(out, "Ledger\n  not checked: %s\n", msg)
+	}
+	if c, ok := report["config"].(cfgInfo); ok {
+		fmt.Fprintln(out, "Settings (.changes/config.yaml)")
+		fmt.Fprintf(out, "  repo root      %s\n", c.Root)
+		fmt.Fprintf(out, "  base branch    %s\n", c.BaseBranch)
+		fmt.Fprintf(out, "  branch prefix  %s\n", c.BranchPrefix)
+		fmt.Fprintf(out, "  worktree dir   %s\n", c.WorktreeDir)
+		fmt.Fprintf(out, "                 (%s)\n", c.WorktreeAbs)
+		if len(c.Commands) == 0 {
+			fmt.Fprintln(out, "  checks/hooks   none set up yet")
+		}
+		for _, cmd := range c.Commands {
+			mark := "approved"
+			if !cmd.Trusted {
+				mark = "NOT approved"
+			}
+			fmt.Fprintf(out, "  %-6s %-12s %s  [%s]\n", cmd.Kind, cmd.Name, cmd.Command, mark)
+		}
+		fmt.Fprintln(out)
+	}
+	if probs, ok := report["problems"].([]ledger.Problem); ok {
+		fmt.Fprintln(out, "Ledger")
+		if len(probs) == 0 {
+			fmt.Fprintln(out, "  No problems found.")
+		}
+		for _, p := range probs {
+			fmt.Fprintf(out, "  [%s] %s\n        fix: %s\n", p.Severity, p.Message, p.Fix)
+		}
 	}
 	return nil
+}
+
+type envInfo struct {
+	Markline   string           `json:"markline"`
+	Commit     string           `json:"commit"`
+	Built      string           `json:"built"`
+	GoVersion  string           `json:"go_version"`
+	OS         string           `json:"os"`
+	Arch       string           `json:"arch"`
+	Executable string           `json:"executable"`
+	Git        string           `json:"git"`
+	GitOK      bool             `json:"git_ok"`
+	Problems   []ledger.Problem `json:"problems"`
+}
+
+func envReport() envInfo {
+	e := envInfo{Markline: version, Commit: commit, Built: date, GoVersion: runtime.Version(),
+		OS: runtime.GOOS, Arch: runtime.GOARCH, Problems: []ledger.Problem{}}
+	if exe, err := os.Executable(); err == nil {
+		e.Executable = exe
+	}
+	v, err := ledger.GitVersion()
+	switch {
+	case err != nil:
+		e.Git = "not found"
+		e.Problems = append(e.Problems, ledger.Problem{Severity: "error", Message: "Git was not found on PATH",
+			Fix: "install it with `winget install --id Git.Git -e`, then open a new terminal"})
+	case !ledger.GitVersionOK(v):
+		e.Git = v + " (too old)"
+		e.Problems = append(e.Problems, ledger.Problem{Severity: "error", Message: "Git " + v + " is older than 2.31",
+			Fix: "update it with `winget upgrade --id Git.Git -e`"})
+	default:
+		e.Git, e.GitOK = v, true
+	}
+	return e
+}
+
+type cfgInfo struct {
+	Root         string                 `json:"root"`
+	BaseBranch   string                 `json:"base_branch"`
+	BranchPrefix string                 `json:"branch_prefix"`
+	WorktreeDir  string                 `json:"worktree_dir"`
+	WorktreeAbs  string                 `json:"worktree_dir_full"`
+	Commands     []ledger.CommandStatus `json:"commands"`
+}
+
+func configReport(l *ledger.Ledger) cfgInfo {
+	c := cfgInfo{Root: l.Root, BaseBranch: l.Config.BaseBranch, BranchPrefix: l.Config.BranchPrefix,
+		WorktreeDir: l.Config.WorktreeDir,
+		WorktreeAbs: filepath.Clean(filepath.Join(l.Root, filepath.FromSlash(l.Config.WorktreeDir)))}
+	ts, err := ledger.LoadTrust(l.Root)
+	if err == nil {
+		c.Commands = ledger.ConfiguredCommands(l.Config, ts)
+	}
+	if c.Commands == nil {
+		c.Commands = []ledger.CommandStatus{}
+	}
+	return c
+}
+
+func cmdMigrate(l *ledger.Ledger, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	apply := fs.Bool("apply", false, "")
+	branches := fs.Bool("branches", false, "")
+	actor := fs.String("actor", "", "")
+	asJSON := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *actor == "" {
+		*actor = os.Getenv("MARKLINE_ACTOR")
+	}
+	var items []ledger.MigrateItem
+	var err error
+	if *apply {
+		if err := l.RequireOn(); err != nil {
+			return err
+		}
+		items, err = l.Migrate(*branches, *actor)
+	} else {
+		items, err = l.PlanMigration(*branches)
+	}
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		if items == nil {
+			items = []ledger.MigrateItem{}
+		}
+		return writeJSON(out, items)
+	}
+	imports := 0
+	for _, it := range items {
+		where := it.Branch
+		if it.Worktree != "" {
+			where = it.Worktree
+			if it.Branch != "" {
+				where += " (" + it.Branch + ")"
+			}
+		}
+		if it.Action == "import" {
+			imports++
+			label := "would import"
+			if *apply {
+				label = "imported as " + it.ID
+			}
+			fmt.Fprintf(out, "  + %s %s: %s\n", it.Source, where, label)
+			if it.Note != "" {
+				fmt.Fprintf(out, "      %s\n", it.Note)
+			}
+		} else {
+			fmt.Fprintf(out, "  - %s %s: skipped, %s\n", it.Source, where, it.Reason)
+		}
+	}
+	switch {
+	case len(items) == 0:
+		fmt.Fprintln(out, "Nothing to migrate: no extra worktrees found.")
+		if !*branches {
+			fmt.Fprintln(out, "Add --branches to also look at local branches.")
+		}
+	case imports == 0:
+		fmt.Fprintln(out, "Nothing to import.")
+	case !*apply:
+		fmt.Fprintf(out, "\n%d to import. Nothing has changed yet; run again with --apply to do it.\n", imports)
+	default:
+		fmt.Fprintf(out, "\nImported %d. Run `markline list` to see them.\n", imports)
+	}
+	return nil
+}
+
+func cmdOn(l *ledger.Ledger, out io.Writer) error {
+	st, err := ledger.LoadState(l.Root)
+	if err != nil {
+		return err
+	}
+	if st.Enabled {
+		fmt.Fprintln(out, "Markline is already on in this repo.")
+		return nil
+	}
+	if !isTerminal() {
+		return errors.New("only a person at a terminal can turn Markline back on")
+	}
+	if _, err := l.SetEnabled(true, ""); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Markline is on.")
+	return nil
+}
+
+func cmdOff(l *ledger.Ledger, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("off", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	reason := fs.String("reason", "", "")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	st, err := ledger.LoadState(l.Root)
+	if err != nil {
+		return err
+	}
+	if !st.Enabled {
+		fmt.Fprintln(out, "Markline is already off in this repo.")
+		return nil
+	}
+	if _, err := l.SetEnabled(false, *reason); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Markline is off in this repo. Commands that change the ledger will refuse to run;")
+	fmt.Fprintln(out, "list, show, context, log, status and doctor still work. Turn it back on with `markline on`.")
+	return nil
+}
+
+type statusInfo struct {
+	On        bool           `json:"on"`
+	ChangedAt string         `json:"changed_at,omitempty"`
+	Reason    string         `json:"reason,omitempty"`
+	Root      string         `json:"root"`
+	Base      string         `json:"base_branch"`
+	Open      map[string]int `json:"open"`
+	Landed    int            `json:"landed"`
+	Abandoned int            `json:"abandoned"`
+	Here      string         `json:"current_change,omitempty"`
+	LastEvent *ledger.Event  `json:"last_event,omitempty"`
+}
+
+func cmdStatus(l *ledger.Ledger, args []string, out io.Writer) error {
+	asJSON := len(args) > 0 && args[0] == "--json"
+	st, err := ledger.LoadState(l.Root)
+	if err != nil {
+		return err
+	}
+	entries, err := l.Entries()
+	if err != nil {
+		return err
+	}
+	s := statusInfo{On: st.Enabled, Root: l.Root, Base: l.Config.BaseBranch, Open: map[string]int{}}
+	if !st.Enabled {
+		s.ChangedAt, s.Reason = st.ChangedAt, st.Reason
+	}
+	for _, e := range entries {
+		switch e.Status {
+		case ledger.StatusLanded:
+			s.Landed++
+		case ledger.StatusAbandoned:
+			s.Abandoned++
+		default:
+			s.Open[e.Status]++
+		}
+	}
+	if id, err := currentChange(l); err == nil {
+		s.Here = id
+	}
+	if evs, _, err := l.Events(); err == nil && len(evs) > 0 {
+		last := evs[len(evs)-1]
+		s.LastEvent = &last
+	}
+	if asJSON {
+		return writeJSON(out, s)
+	}
+	if s.On {
+		fmt.Fprintln(out, "Markline is on.")
+	} else {
+		fmt.Fprintf(out, "Markline is OFF (since %s", s.ChangedAt)
+		if s.Reason != "" {
+			fmt.Fprintf(out, ": %s", s.Reason)
+		}
+		fmt.Fprintln(out, "). Turn it back on with `markline on`.")
+	}
+	fmt.Fprintf(out, "  repo:        %s\n  base branch: %s\n", s.Root, s.Base)
+	open := 0
+	var parts []string
+	for _, st := range []string{ledger.StatusActive, ledger.StatusVerified, ledger.StatusSubmitted} {
+		if n := s.Open[st]; n > 0 {
+			open += n
+			parts = append(parts, fmt.Sprintf("%d %s", n, st))
+		}
+	}
+	if open == 0 {
+		fmt.Fprintln(out, "  open:        none")
+	} else {
+		fmt.Fprintf(out, "  open:        %d (%s)\n", open, strings.Join(parts, ", "))
+	}
+	fmt.Fprintf(out, "  closed:      %d landed, %d abandoned\n", s.Landed, s.Abandoned)
+	if s.Here != "" {
+		fmt.Fprintf(out, "  you're in:   %s\n", s.Here)
+	}
+	if s.LastEvent != nil {
+		fmt.Fprintf(out, "  last event:  %s %s %s\n", s.LastEvent.Time, s.LastEvent.ID, s.LastEvent.Event)
+	}
+	return nil
+}
+
+// stripDebug removes --debug from anywhere in the arguments and turns on
+// Git command logging. MARKLINE_DEBUG=1 does the same.
+func stripDebug(args []string) []string {
+	if v := os.Getenv("MARKLINE_DEBUG"); v != "" && v != "0" {
+		ledger.Debug = true
+	}
+	kept := args[:0:0]
+	for _, a := range args {
+		if a == "--debug" {
+			ledger.Debug = true
+			continue
+		}
+		kept = append(kept, a)
+	}
+	return kept
 }
 
 func cmdTrust(l *ledger.Ledger, args []string, out io.Writer) error {

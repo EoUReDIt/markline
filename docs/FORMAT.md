@@ -45,8 +45,13 @@ merge cleanly:
 {"ts":"2026-12-17T03:08:48Z","id":"CHG-001","event":"created","actor":"claude","detail":{"branch":"chg/chg-001-add-readme"}}
 ```
 
-Events: `created`, `synced`, `verified`, `submitted`, `landed`, `abandoned`,
-`hook_on_submit`, `hook_on_land`.
+Events: `created`, `migrated`, `synced`, `verified`, `submitted`, `landed`,
+`abandoned`, `hook_on_submit`, `hook_on_land`, and `turned_off` / `turned_on`
+(these two use `-` as the id because they're about the whole repo).
+
+A `migrated` entry's `detail` holds `source` (`worktree` or `branch`), `worktree`, `base_sha` and the
+branch name. Imported entries use the branch as it was, so `branch` doesn't
+always start with the `branch_prefix`.
 
 ## `MAP.md`
 
@@ -77,3 +82,5 @@ change's worktree.
   than a minute is treated as left over from a crash.
 - `.git/markline/trust.json`: approved command hashes. Inside `.git`, so it is
   never committed.
+- `.git/markline/state.json`: the on/off switch from `markline off` and
+  `markline on`. No file means on.

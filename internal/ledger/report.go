@@ -265,7 +265,9 @@ func (l *Ledger) Doctor() ([]Problem, error) {
 		}
 		wtRoot := filepath.Clean(filepath.Join(l.Root, filepath.FromSlash(l.Config.WorktreeDir)))
 		if strings.HasPrefix(p, wtRoot+string(filepath.Separator)) {
-			probs = append(probs, Problem{"warning", "worktree " + p + " is in the Markline folder but no change uses it", "remove it with `git worktree remove " + p + "` if you don't need it"})
+			probs = append(probs, Problem{"warning", "worktree " + p + " is in the Markline folder but no change uses it", "remove it with `git worktree remove " + p + "` if you don't need it, or run `markline migrate` to track it"})
+		} else {
+			probs = append(probs, Problem{"warning", "worktree " + p + " isn't tracked by Markline", "run `markline migrate` to see whether it can be brought into the ledger"})
 		}
 	}
 

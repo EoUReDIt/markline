@@ -23,6 +23,9 @@ It's one small `.exe` with no installer and nothing running in the background.
 - [How it works](#how-it-works)
 - [Setup on Windows](#setup-on-windows)
 - [Daily use](#daily-use)
+- [Bring in existing branches and worktrees](#bring-in-existing-branches-and-worktrees)
+- [Turning Markline off and on](#turning-markline-off-and-on)
+- [Diagnosing problems](#diagnosing-problems)
 - [For AI agents](#for-ai-agents)
 - [Hooks: Obsidian and Aletheia handoff](#hooks-obsidian-and-aletheia-handoff)
 - [Building a release by hand](#building-a-release-by-hand)
@@ -204,6 +207,56 @@ Other commands:
 When you run a command inside a change's worktree, you can leave out the id.
 
 **Tip:** commit your work before `verify`. `land` won't merge uncommitted files, and committing after `verify` is fine because Markline compares file contents, not commit ids.
+
+---
+
+## Bring in existing branches and worktrees
+
+If you already have work in progress in Git (from Git Clerk, by hand, or from an agent), `migrate` turns it into Markline changes. It never renames a branch or touches your code.
+
+```powershell
+markline migrate                 # show what would happen; changes nothing
+markline migrate --branches      # also look at local branches without a worktree
+markline migrate --branches --apply --actor human
+```
+
+- Every extra worktree that has a branch checked out becomes an `active` change. The title comes from the branch name (`feature/login-timeout` becomes "Login timeout").
+- With `--branches`, every local branch that has commits not in your base branch also becomes a change, and Markline makes a worktree for it in your `worktree_dir`.
+- These are skipped, with the reason shown: the base branch, branches that are already merged, worktrees in "detached HEAD" (run `git switch -c NAME` there first), folders that were deleted (run `git worktree prune`), branches checked out in your main folder, and anything already tracked.
+- Running it twice is safe. The second run finds nothing new.
+
+After that, imported changes work like any other: `sync`, `verify`, `submit`, `land`. `markline doctor` also points out worktrees Markline doesn't know about yet.
+
+---
+
+## Turning Markline off and on
+
+```powershell
+markline off --reason "trying something by hand"
+markline status
+markline on
+```
+
+When Markline is off in a repo, commands that change the ledger (`start`, `sync`, `verify`, `submit`, `land`, `abandon`, `migrate --apply`, `map`) refuse to run and say how to turn it back on. Reading still works: `list`, `show`, `context`, `log`, `status` and `doctor`. Nothing else changes, and your branches and worktrees stay as they are.
+
+The switch is stored in `.git/markline/state.json`, so it applies to this copy of the repo only and is never committed. Anyone (or any agent) can turn it off, but only a person typing in a terminal can turn it back on. Markline has no background process, so "off" is the only thing to stop.
+
+---
+
+## Diagnosing problems
+
+| Command | What it shows |
+| --- | --- |
+| `markline status` | Whether Markline is on, the repo folder, open changes by status, the change you're in, and the last event |
+| `markline doctor` | Problems in the ledger, each with a fix |
+| `markline doctor --env` | This program's version and build, the Go version it was built with, your system, and whether Git is installed and new enough (2.31+). Works outside a repo too |
+| `markline doctor --config` | The settings Markline is actually using, with each check and hook and whether it's approved |
+| `markline doctor --all` | All three |
+| `--debug` on any command | Prints every Git command Markline runs, the folder, how long it took and whether it worked. `MARKLINE_DEBUG=1` does the same |
+
+Add `--json` to `status` and `doctor` to get JSON (plain `doctor --json` gives the list of problems, as before).
+
+When you ask for help with Markline, the output of `markline doctor --all` is the most useful thing to share. It contains folder paths, so check it first.
 
 ---
 

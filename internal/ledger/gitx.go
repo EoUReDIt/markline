@@ -4,10 +4,16 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+// Debug, when true, prints every Git command Markline runs to standard
+// error with how long it took. Turned on by --debug or MARKLINE_DEBUG=1.
+var Debug bool
 
 // git runs a git command in dir and returns its trimmed standard output.
 // On failure the error includes git's own message, so users can read it.
@@ -17,7 +23,12 @@ func git(dir string, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	start := time.Now()
+	err := cmd.Run()
+	if Debug {
+		fmt.Fprintf(os.Stderr, "[debug] git %s  (in %s, %dms, ok=%v)\n", strings.Join(args, " "), dir, time.Since(start).Milliseconds(), err == nil)
+	}
+	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()
@@ -97,4 +108,21 @@ func splitLines(s string) []string {
 		return nil
 	}
 	return strings.Split(s, "\n")
+}
+
+// GitVersion returns the installed Git version, e.g. "2.43.0".
+func GitVersion() (string, error) {
+	out, err := git(".", "--version")
+	if err != nil {
+		return "", errors.New("git is not installed or not on PATH")
+	}
+	v := strings.TrimPrefix(out, "git version ")
+	return strings.Fields(v + " ")[0], nil
+}
+
+// GitVersionOK reports whether a Git version is new enough (2.31+).
+func GitVersionOK(v string) bool {
+	var major, minor int
+	fmt.Sscanf(v, "%d.%d", &major, &minor)
+	return major > 2 || (major == 2 && minor >= 31)
 }
