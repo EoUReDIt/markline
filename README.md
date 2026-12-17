@@ -23,6 +23,7 @@ It's one small `.exe` with no installer and nothing running in the background.
 - [How it works](#how-it-works)
 - [Setup on Windows](#setup-on-windows)
 - [Daily use](#daily-use)
+- [Save points, for people new to Git](#save-points-for-people-new-to-git)
 - [Check profiles](#check-profiles)
 - [Bring in existing branches and worktrees](#bring-in-existing-branches-and-worktrees)
 - [Turning Markline off and on](#turning-markline-off-and-on)
@@ -208,6 +209,34 @@ Other commands:
 When you run a command inside a change's worktree, you can leave out the id.
 
 **Tip:** commit your work before `verify`. `land` won't merge uncommitted files, and committing after `verify` is fine because Markline compares file contents, not commit ids.
+
+---
+
+## Save points, for people new to Git
+
+You don't need to know Git commands to keep your work safe inside a change. Run these in the change's folder:
+
+```powershell
+markline save "Added the login form"   # save everything you changed
+markline save                          # same, with a message made from the file names
+markline checkpoints                   # list your save points, newest first
+markline back 2                        # put the files back as they were at save point 2
+markline back 0                        # back to how they were when the change started
+```
+
+`markline checkpoints` shows times in plain words, like "today at 3:04 PM":
+
+```text
+Checkpoints for CHG-003: Try a new menu
+
+    2  today at 8:41 PM       Changed 1 file: menu.txt (1 file)
+    1  today at 8:35 PM       Added a menu file (1 file)
+    0                         the start of the change
+```
+
+`back` never deletes anything. If you have unsaved changes, it saves them first as their own save point. Going back is a new save point too, so `markline back` with the number before it undoes it. Under the hood each save point is an ordinary Git commit on the change's branch, so `git log` and other Git tools see them as usual.
+
+`save` and `back` only work inside a change's folder (or a subfolder), so they never change files you aren't looking at.
 
 ---
 
@@ -427,8 +456,7 @@ Still to come:
 - **Desktop window** with Wails (still Go) to browse changes and approve or land with buttons
 - **SQLite read cache** (gitignored) for fast search once a repo has 1,000+ changes
 - Ready-made hook scripts for Aletheia
-- Plain-English checkpoints, Git Clerk style, for people new to Git
 
-Markline replaces the earlier Git Clerk idea and keeps two of its parts: plain-English messages and the context summary for agents.
+Markline replaces the earlier Git Clerk idea and keeps three of its parts: plain-English messages, save points you can go back to, and the context summary for agents.
 
 The design is inspired by the change and guardrail engine in [Clara](https://github.com/sherwinvishesh/clara), without its team planning and memory features.

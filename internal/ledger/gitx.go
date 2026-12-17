@@ -126,3 +126,6 @@ func GitVersionOK(v string) bool {
 	fmt.Sscanf(v, "%d.%d", &major, &minor)
 	return major > 2 || (major == 2 && minor >= 31)
 }
+
+// CurrentBranch returns the branch checked out in dir.
+func CurrentBranch(dir string) (string, error) { return currentBranch(dir) }

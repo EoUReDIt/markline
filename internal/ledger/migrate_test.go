@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func findItem(items []MigrateItem, branch string) *MigrateItem {
@@ -347,5 +348,98 @@ func TestConfigRejectsBadProfiles(t *testing.T) {
 	writeFile(t, cfg, string(data)+"profiles:\n  quick: [lint]\n")
 	if _, err := Open(root); err == nil || !strings.Contains(err.Error(), `"lint"`) {
 		t.Fatalf("bad profile accepted: %v", err)
+	}
+}
+
+func TestCheckpoints(t *testing.T) {
+	root := newRepo(t)
+	l := setupLedger(t, root, passingChecks)
+	e, err := l.Start(StartOptions{Title: "Try things"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := WorktreePath(l, e)
+
+	if _, err := l.SaveCheckpoint(e.ID, ""); err == nil || !strings.Contains(err.Error(), "nothing new to save") {
+		t.Fatalf("empty save: %v", err)
+	}
+	writeFile(t, filepath.Join(wt, "a.txt"), "one\n")
+	cp1, err := l.SaveCheckpoint(e.ID, "")
+	if err != nil || cp1.N != 1 || cp1.Message != "Changed 1 file: a.txt" {
+		t.Fatalf("first save: %v %+v", err, cp1)
+	}
+	writeFile(t, filepath.Join(wt, "a.txt"), "two\n")
+	writeFile(t, filepath.Join(wt, "b.txt"), "new\n")
+	if err := os.Remove(filepath.Join(wt, "app.txt")); err != nil {
+		t.Fatal(err)
+	}
+	cp2, err := l.SaveCheckpoint(e.ID, "Second try")
+	if err != nil || cp2.N != 2 || len(cp2.Files) != 3 {
+		t.Fatalf("second save: %v %+v", err, cp2)
+	}
+
+	// Unsaved work, then go back to checkpoint 1.
+	writeFile(t, filepath.Join(wt, "c.txt"), "unsaved\n")
+	cp, note, err := l.GoBack(e.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note == "" || cp.N != 4 || !strings.HasPrefix(cp.Message, "Went back to checkpoint 1") {
+		t.Fatalf("go back: %+v %q", cp, note)
+	}
+	if data, _ := os.ReadFile(filepath.Join(wt, "a.txt")); string(data) != "one\n" {
+		t.Fatalf("a.txt = %q", data)
+	}
+	for _, gone := range []string{"b.txt", "c.txt"} {
+		if _, err := os.Stat(filepath.Join(wt, gone)); !os.IsNotExist(err) {
+			t.Fatalf("%s should be gone after going back", gone)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(wt, "app.txt")); err != nil {
+		t.Fatal("app.txt should be back")
+	}
+
+	// Nothing was lost: going back to checkpoint 3 brings the unsaved file back.
+	list, _ := l.Checkpoints(e.ID)
+	if len(list) != 4 || !strings.HasPrefix(list[2].Message, "Unsaved work before") {
+		t.Fatalf("list: %+v", list)
+	}
+	if _, _, err := l.GoBack(e.ID, 3); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(wt, "c.txt")); string(data) != "unsaved\n" {
+		t.Fatalf("c.txt = %q", data)
+	}
+	if _, _, err := l.GoBack(e.ID, 3); err == nil || !strings.Contains(err.Error(), "already match") {
+		t.Fatalf("second go back: %v", err)
+	}
+	if _, _, err := l.GoBack(e.ID, 9); err == nil {
+		t.Fatal("checkpoint 9 accepted")
+	}
+
+	// Going back to the start leaves only the original files, and the change still lands cleanly.
+	if _, _, err := l.GoBack(e.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	e, _ = l.Get(e.ID)
+	if len(e.FilesTouched) != 0 {
+		t.Fatalf("files after going back to start: %v", e.FilesTouched)
+	}
+}
+
+func TestPlainTime(t *testing.T) {
+	now := time.Date(2026, 12, 16, 20, 30, 0, 0, time.UTC)
+	cases := map[string]string{
+		"2026-12-16T20:29:40Z": "just now",
+		"2026-12-16T20:25:00Z": "5 minutes ago",
+		"2026-12-16T09:05:00Z": "today at 9:05 AM",
+		"2026-12-15T21:10:00Z": "yesterday at 9:10 PM",
+		"2026-12-03T08:00:00Z": "Dec 3 at 8:00 AM",
+		"2025-12-03T08:00:00Z": "Dec 3, 2025 at 8:00 AM",
+	}
+	for in, want := range cases {
+		if got := PlainTime(in, now); got != want {
+			t.Errorf("PlainTime(%s) = %q, want %q", in, got, want)
+		}
 	}
 }

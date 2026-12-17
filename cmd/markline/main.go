@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/EoUReDIt/markline/internal/ledger"
 )
@@ -64,6 +66,14 @@ Look around
   map                        Rebuild .changes/MAP.md
   version                    Print the version
 
+Save points, in plain English (for people new to Git)
+  save ["what you did"]      Save everything you changed as a checkpoint
+      --id ID                  Which change (default: the one you're in)
+  checkpoints [ID]           List the checkpoints of a change
+  back N [ID]                Put the files back as they were at checkpoint N
+                             (0 = the start). Nothing is deleted: unsaved work
+                             is saved first, and going back can be undone.
+
 Bring in existing work
   migrate                    Show which worktrees would become changes
       --branches               Also include local branches not merged yet
@@ -100,7 +110,7 @@ func main() {
 // to run while Markline is turned off in a repo.
 var changesLedger = map[string]bool{
 	"start": true, "sync": true, "verify": true, "submit": true,
-	"land": true, "abandon": true, "map": true,
+	"land": true, "abandon": true, "map": true, "save": true, "back": true,
 }
 
 func run(args []string, out io.Writer) error {
@@ -196,6 +206,12 @@ func run(args []string, out io.Writer) error {
 		return cmdLog(l, rest, out)
 	case "migrate":
 		return cmdMigrate(l, rest, out)
+	case "save":
+		return cmdSave(l, rest, out)
+	case "checkpoints", "history":
+		return cmdCheckpoints(l, rest, out)
+	case "back":
+		return cmdBack(l, rest, out)
 	case "on":
 		return cmdOn(l, out)
 	case "off":
@@ -295,6 +311,94 @@ func cmdVerifyArgs(l *ledger.Ledger, args []string, out io.Writer) error {
 			id = e.ID
 		}
 		return cmdVerify(l, id, out)
+	})
+}
+
+func cmdSave(l *ledger.Ledger, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("save", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	id := fs.String("id", "", "")
+	if err := fs.Parse(reorder(args, nil)); err != nil {
+		return err
+	}
+	if *id == "" {
+		cur, err := changeHere(l)
+		if err != nil {
+			return err
+		}
+		*id = cur
+	}
+	cp, err := l.SaveCheckpoint(*id, strings.Join(fs.Args(), " "))
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Saved checkpoint %d: %s (%s)\n", cp.N, cp.Message, plural(len(cp.Files), "file"))
+	fmt.Fprintf(out, "To get back to this point later: markline back %d\n", cp.N)
+	return nil
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+func cmdCheckpoints(l *ledger.Ledger, args []string, out io.Writer) error {
+	return withID(l, "checkpoints", args, func(id string, asJSON bool) error {
+		list, err := l.Checkpoints(id)
+		if err != nil {
+			return err
+		}
+		if asJSON {
+			if list == nil {
+				list = []ledger.Checkpoint{}
+			}
+			return writeJSON(out, list)
+		}
+		e, _ := l.Get(id)
+		if len(list) == 0 {
+			fmt.Fprintf(out, "%s has no checkpoints yet. Save one with: markline save \"what you did\"\n", e.ID)
+			return nil
+		}
+		fmt.Fprintf(out, "Checkpoints for %s: %s\n\n", e.ID, e.Title)
+		now := time.Now()
+		for i := len(list) - 1; i >= 0; i-- {
+			cp := list[i]
+			fmt.Fprintf(out, "  %3d  %-22s %s (%s)\n", cp.N, ledger.PlainTime(cp.When, now), cp.Message, plural(len(cp.Files), "file"))
+		}
+		fmt.Fprintf(out, "    0  %-22s the start of the change\n", "")
+		fmt.Fprintln(out, "\nGo back to one with: markline back N")
+		return nil
+	})
+}
+
+func cmdBack(l *ledger.Ledger, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("which checkpoint? e.g. markline back 2 (see them with `markline checkpoints`)")
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(args[0], "#"))
+	if err != nil || n < 0 {
+		return fmt.Errorf("%q isn't a checkpoint number; see them with `markline checkpoints`", args[0])
+	}
+	if len(args) == 1 {
+		id, err := changeHere(l)
+		if err != nil {
+			return err
+		}
+		args = append(args, id)
+	}
+	return withID(l, "back", args[1:], func(id string, _ bool) error {
+		cp, note, err := l.GoBack(id, n)
+		if err != nil {
+			return err
+		}
+		if note != "" {
+			fmt.Fprintln(out, note)
+		}
+		fmt.Fprintf(out, "Done: %s. This is now checkpoint %d.\n", cp.Message, cp.N)
+		fmt.Fprintf(out, "Changed your mind? markline back %d\n", cp.N-1)
+		return nil
 	})
 }
 
@@ -1048,6 +1152,33 @@ func currentChange(l *ledger.Ledger) (string, error) {
 		return open[0].ID, nil
 	}
 	return "", errors.New("you're not inside a change's worktree and more than one change is open")
+}
+
+// changeHere finds the change whose files are in the current folder. Unlike
+// currentChange it never guesses, because save and back change files and
+// the person should be looking at the folder they change.
+func changeHere(l *ledger.Ledger) (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	entries, err := l.Entries()
+	if err != nil {
+		return "", err
+	}
+	branch, _ := ledger.CurrentBranch(wd)
+	for _, e := range entries {
+		if e.Status == ledger.StatusLanded || e.Status == ledger.StatusAbandoned {
+			continue
+		}
+		if e.Worktree != "" && ledger.SamePath(ledger.WorktreePath(l, e), wd) {
+			return e.ID, nil
+		}
+		if e.Worktree == "" && e.Branch == branch {
+			return e.ID, nil
+		}
+	}
+	return "", errors.New("this folder isn't part of an open change. Go to the change's folder (`markline list` and `markline context ID` show where it is), or say which change with its id")
 }
 
 type multiFlag []string
