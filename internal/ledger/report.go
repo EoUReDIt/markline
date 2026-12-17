@@ -36,6 +36,7 @@ var agentRules = []string{
 	"Do not edit files under .changes/ by hand; Markline writes them.",
 	"Run `markline sync <id>` after edits and `markline verify <id>` before submitting.",
 	"Run `markline submit <id>` when checks pass. Only a person can land a change or approve commands.",
+	"To explain a commit in the ledger, end its message with a line like `Markline-Note: why you did it`, or use `markline save \"what\" --note \"why\"`.",
 }
 
 // Context builds the agent summary for a change.

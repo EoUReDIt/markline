@@ -15,12 +15,22 @@ import (
 
 // Checkpoint is one commit on a change's branch, numbered from 1.
 type Checkpoint struct {
-	N       int      `json:"n"`
-	SHA     string   `json:"sha"`
-	When    string   `json:"when"`
-	Message string   `json:"message"`
-	Files   []string `json:"files"`
+	N          int          `json:"n"`
+	SHA        string       `json:"sha"`
+	When       string       `json:"when"`
+	Author     string       `json:"author"`
+	Message    string       `json:"message"`
+	Note       string       `json:"note,omitempty"`
+	Files      []string     `json:"files"`
+	Changes    []FileChange `json:"changes"`
+	Insertions int          `json:"insertions"`
+	Deletions  int          `json:"deletions"`
 }
+
+// NoteTrailer is the line a commit message can end with to explain the
+// commit in the ledger, for example "Markline-Note: the old limit was too low".
+// `markline save --note` adds it; agents that commit with Git can add it too.
+const NoteTrailer = "Markline-Note"
 
 const notLedger = ":(exclude)" + LedgerDir
 
@@ -55,35 +65,107 @@ func (l *Ledger) Checkpoints(id string) ([]Checkpoint, error) {
 }
 
 func listCheckpoints(dir, base string) ([]Checkpoint, error) {
-	out, err := git(dir, "log", "--reverse", "--no-merges", "--format=%x1e%H%x1f%cI%x1f%s", "--name-only", base+"..HEAD")
+	format := "--format=%x1e%H%x1f%cI%x1f%an%x1f%s%x1f%(trailers:key=" + NoteTrailer + ",valueonly,unfold,separator=%x1d)"
+	out, err := git(dir, "log", "--reverse", "--no-merges", "--no-renames", format, "--numstat", base+"..HEAD")
 	if err != nil {
 		return nil, err
 	}
 	var list []Checkpoint
 	for _, rec := range strings.Split(out, "\x1e") {
-		rec = strings.TrimSpace(rec)
+		rec = strings.Trim(rec, "\r\n")
 		if rec == "" {
 			continue
 		}
 		lines := strings.Split(rec, "\n")
-		parts := strings.SplitN(lines[0], "\x1f", 3)
-		if len(parts) != 3 {
+		parts := strings.SplitN(lines[0], "\x1f", 5)
+		if len(parts) != 5 {
 			continue
 		}
-		cp := Checkpoint{N: len(list) + 1, SHA: parts[0], When: parts[1], Message: parts[2], Files: []string{}}
-		for _, f := range lines[1:] {
-			if f = strings.TrimSpace(f); f != "" && !isLedgerPath(f) {
-				cp.Files = append(cp.Files, f)
+		var notes []string
+		for _, n := range strings.Split(parts[4], "\x1d") {
+			if n = strings.TrimSpace(n); n != "" {
+				notes = append(notes, n)
 			}
+		}
+		cp := Checkpoint{N: len(list) + 1, SHA: parts[0], When: parts[1], Author: parts[2], Message: parts[3],
+			Note: strings.Join(notes, " "), Files: []string{}, Changes: []FileChange{}}
+		for _, line := range lines[1:] {
+			f := strings.SplitN(strings.TrimRight(line, "\r"), "\t", 3)
+			if len(f) != 3 || isLedgerPath(f[2]) {
+				continue
+			}
+			fc := FileChange{Path: f[2]}
+			if f[0] == "-" {
+				fc.Binary = true
+			} else {
+				fc.Insertions, _ = strconv.Atoi(f[0])
+				fc.Deletions, _ = strconv.Atoi(f[1])
+			}
+			cp.Files = append(cp.Files, fc.Path)
+			cp.Changes = append(cp.Changes, fc)
+			cp.Insertions += fc.Insertions
+			cp.Deletions += fc.Deletions
 		}
 		list = append(list, cp)
 	}
 	return list, nil
 }
 
+// cleanNote keeps a note on one line, since it is stored as a commit trailer.
+func cleanNote(note string) string {
+	return strings.Join(strings.Fields(note), " ")
+}
+
+// maxCommitFiles is how many files each commit lists in the entry before
+// it says "and N more". The full list is always in Git.
+const maxCommitFiles = 10
+
+// commitsMarkdown is the Commits section of an entry: one item per commit,
+// oldest first, with its time, author, files and note.
+func commitsMarkdown(list []Checkpoint) string {
+	if len(list) == 0 {
+		return "_No commits yet. Save one with `markline save \"what you did\"`._\n"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "_%d commit", len(list))
+	if len(list) != 1 {
+		b.WriteString("s")
+	}
+	b.WriteString(" since the change started, oldest first._\n\n")
+	for _, cp := range list {
+		fmt.Fprintf(&b, "%d. `%s` %s\n", cp.N, short(cp.SHA), oneLine(cp.Message))
+		when := cp.When
+		if t, err := time.Parse(time.RFC3339, cp.When); err == nil {
+			when = t.Format("Jan 2, 2006 3:04 PM -07:00")
+		}
+		fmt.Fprintf(&b, "   - When: %s, by %s\n", when, oneLine(cp.Author))
+		if len(cp.Changes) > 0 {
+			var files []string
+			for i, f := range cp.Changes {
+				if i == maxCommitFiles {
+					files = append(files, fmt.Sprintf("and %d more", len(cp.Changes)-maxCommitFiles))
+					break
+				}
+				if f.Binary {
+					files = append(files, fmt.Sprintf("`%s` (binary)", f.Path))
+				} else {
+					files = append(files, fmt.Sprintf("`%s` (+%d / -%d)", f.Path, f.Insertions, f.Deletions))
+				}
+			}
+			fmt.Fprintf(&b, "   - Files: %s\n", strings.Join(files, ", "))
+		}
+		if cp.Note != "" {
+			fmt.Fprintf(&b, "   - Note: %s\n", oneLine(cp.Note))
+		}
+	}
+	return b.String()
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
 // SaveCheckpoint commits everything changed in the change's folder. With no
 // message, it writes one from the file names.
-func (l *Ledger) SaveCheckpoint(id, message string) (*Checkpoint, error) {
+func (l *Ledger) SaveCheckpoint(id, message, note string) (*Checkpoint, error) {
 	unlock, err := l.Lock()
 	if err != nil {
 		return nil, err
@@ -97,7 +179,7 @@ func (l *Ledger) SaveCheckpoint(id, message string) (*Checkpoint, error) {
 	if err != nil {
 		return nil, err
 	}
-	cp, err := saveCheckpoint(dir, e.BaseSHA, message)
+	cp, err := saveCheckpoint(dir, e.BaseSHA, message, note)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +191,7 @@ func (l *Ledger) SaveCheckpoint(id, message string) (*Checkpoint, error) {
 
 var errNothingToSave = errors.New("nothing new to save: no files changed since the last checkpoint")
 
-func saveCheckpoint(dir, base, message string) (*Checkpoint, error) {
+func saveCheckpoint(dir, base, message, note string) (*Checkpoint, error) {
 	changed, err := dirtyPaths(dir)
 	if err != nil {
 		return nil, err
@@ -124,7 +206,11 @@ func saveCheckpoint(dir, base, message string) (*Checkpoint, error) {
 	if _, err := git(dir, "add", "-A", "--", ".", notLedger); err != nil {
 		return nil, err
 	}
-	if _, err := git(dir, "commit", "-q", "-m", message, "--", ".", notLedger); err != nil {
+	args := []string{"commit", "-q", "-m", message}
+	if note = cleanNote(note); note != "" {
+		args = append(args, "-m", NoteTrailer+": "+note)
+	}
+	if _, err := git(dir, append(args, "--", ".", notLedger)...); err != nil {
 		if strings.Contains(err.Error(), "tell me who you are") || strings.Contains(err.Error(), "user.email") {
 			return nil, errors.New("Git doesn't know your name yet. Run these once, with your own name and email:\n  git config --global user.name \"Your Name\"\n  git config --global user.email \"you@example.com\"")
 		}
@@ -185,7 +271,7 @@ func (l *Ledger) GoBack(id string, n int) (*Checkpoint, string, error) {
 		return nil, "", fmt.Errorf("%s has checkpoints 1 to %d (0 means the start); there's no checkpoint %d", e.ID, len(list), n)
 	}
 	note := ""
-	if _, err := saveCheckpoint(dir, e.BaseSHA, "Unsaved work before going back to "+label); err == nil {
+	if _, err := saveCheckpoint(dir, e.BaseSHA, "Unsaved work before going back to "+label, ""); err == nil {
 		note = "Your unsaved work was saved first as its own checkpoint."
 	} else if !errors.Is(err, errNothingToSave) {
 		return nil, "", err
@@ -193,7 +279,7 @@ func (l *Ledger) GoBack(id string, n int) (*Checkpoint, string, error) {
 	if _, err := git(dir, "restore", "--source="+target, "--staged", "--worktree", "--", ".", notLedger); err != nil {
 		return nil, "", err
 	}
-	cp, err := saveCheckpoint(dir, e.BaseSHA, "Went back to "+label)
+	cp, err := saveCheckpoint(dir, e.BaseSHA, "Went back to "+label, "")
 	if errors.Is(err, errNothingToSave) {
 		return nil, note, fmt.Errorf("the files already match %s", label)
 	}

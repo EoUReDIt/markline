@@ -220,6 +220,7 @@ You don't need to know Git commands to keep your work safe inside a change. Run 
 ```powershell
 markline save "Added the login form"   # save everything you changed
 markline save                          # same, with a message made from the file names
+markline save "Cache the session" --note "the database was hit on every page"
 markline checkpoints                   # list your save points, newest first
 markline back 2                        # put the files back as they were at save point 2
 markline back 0                        # back to how they were when the change started
@@ -230,10 +231,24 @@ markline back 0                        # back to how they were when the change s
 ```text
 Checkpoints for CHG-003: Try a new menu
 
-    2  today at 8:41 PM       Changed 1 file: menu.txt (1 file)
-    1  today at 8:35 PM       Added a menu file (1 file)
+    2  today at 8:41 PM       Changed 1 file: menu.txt (1 file, +3 / -1)
+    1  today at 8:35 PM       Added a menu file (1 file, +12 / -0)
+                              Note: the old menu was too long on phones
     0                         the start of the change
 ```
+
+### The commit list in each change
+
+Every change's Markdown file has a **Commits** section that Markline fills in each time the change is synced, saved or verified. It lists every commit on the change, oldest first, with its time, who made it, the files with lines added and removed, and its note. A commit lists its first 10 files and then says how many more there are; Git always has the full list.
+
+```markdown
+1. `178b41e9ac` Cache the session
+   - When: Dec 16, 2026 8:40 PM -07:00, by Kismet
+   - Files: `src/auth/session.go` (+24 / -3)
+   - Note: the database was hit on every page
+```
+
+A note is stored inside the commit itself, as a last line `Markline-Note: ...` in the commit message. So it survives a rebase, any Git tool can read it, and agents that commit with plain Git can add one the same way. `markline search` finds words in notes too.
 
 `back` never deletes anything. If you have unsaved changes, it saves them first as their own save point. Going back is a new save point too, so `markline back` with the number before it undoes it. Under the hood each save point is an ordinary Git commit on the change's branch, so `git log` and other Git tools see them as usual.
 
@@ -481,6 +496,10 @@ SQLite brings in modules of its own, which are built into the program: `modernc.
 Still to come:
 
 - **Desktop window** with Wails (still Go) to browse changes and approve or land with buttons
+- **Room for very large projects** (hundreds of thousands of changes, like a big online game):
+  - put entries in year and month folders, like `entries/2026/12/`
+  - start a new event log each month
+  - give each part of a program its own repo and ledger, for example the client, the server and the tools
 
 Markline stays a drop-in for any setup: other tools, Aletheia included, connect through the command line (with `--json`) and the MCP server, not through hooks written for one app.
 

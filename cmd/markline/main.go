@@ -78,6 +78,7 @@ Look around
 
 Save points, in plain English (for people new to Git)
   save ["what you did"]      Save everything you changed as a checkpoint
+      --note "why"             Add a note; it shows in the change's Commits list
       --id ID                  Which change (default: the one you're in)
   checkpoints [ID]           List the checkpoints of a change
   back N [ID]                Put the files back as they were at checkpoint N
@@ -334,6 +335,7 @@ func cmdSave(l *ledger.Ledger, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("save", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	id := fs.String("id", "", "")
+	note := fs.String("note", "", "")
 	if err := fs.Parse(reorder(args, nil)); err != nil {
 		return err
 	}
@@ -344,7 +346,7 @@ func cmdSave(l *ledger.Ledger, args []string, out io.Writer) error {
 		}
 		*id = cur
 	}
-	cp, err := l.SaveCheckpoint(*id, strings.Join(fs.Args(), " "))
+	cp, err := l.SaveCheckpoint(*id, strings.Join(fs.Args(), " "), *note)
 	if err != nil {
 		return err
 	}
@@ -381,7 +383,10 @@ func cmdCheckpoints(l *ledger.Ledger, args []string, out io.Writer) error {
 		now := time.Now()
 		for i := len(list) - 1; i >= 0; i-- {
 			cp := list[i]
-			fmt.Fprintf(out, "  %3d  %-22s %s (%s)\n", cp.N, ledger.PlainTime(cp.When, now), cp.Message, plural(len(cp.Files), "file"))
+			fmt.Fprintf(out, "  %3d  %-22s %s (%s, +%d / -%d)\n", cp.N, ledger.PlainTime(cp.When, now), cp.Message, plural(len(cp.Files), "file"), cp.Insertions, cp.Deletions)
+			if cp.Note != "" {
+				fmt.Fprintf(out, "       %-22s Note: %s\n", "", cp.Note)
+			}
 		}
 		fmt.Fprintf(out, "    0  %-22s the start of the change\n", "")
 		fmt.Fprintln(out, "\nGo back to one with: markline back N")

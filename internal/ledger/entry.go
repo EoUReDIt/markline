@@ -65,6 +65,8 @@ const (
 	diffEnd     = "<!-- markline:diff:end -->"
 	checksStart = "<!-- markline:checks:start -->"
 	checksEnd   = "<!-- markline:checks:end -->"
+	commitStart = "<!-- markline:commits:start -->"
+	commitEnd   = "<!-- markline:commits:end -->"
 )
 
 var idPattern = regexp.MustCompile(`^CHG-(\d{3,})$`)
@@ -187,6 +189,12 @@ func newBody(id, title, intent string) string {
 _Not synced yet. Run `+"`markline sync`"+`._
 %s
 
+## Commits
+
+%s
+_No commits yet._
+%s
+
 ## Verification
 
 %s
@@ -195,7 +203,7 @@ _No checks run yet. Run `+"`markline verify`"+`._
 
 ## Notes
 
-`, id, title, strings.TrimSpace(intent), diffStart, diffEnd, checksStart, checksEnd)
+`, id, title, strings.TrimSpace(intent), diffStart, diffEnd, commitStart, commitEnd, checksStart, checksEnd)
 }
 
 // replaceBlock swaps the text between two markers. If the markers are
@@ -208,4 +216,19 @@ func replaceBlock(body, start, end, content, heading string) string {
 		return strings.TrimRight(body, "\n") + "\n\n## " + heading + "\n\n" + block + "\n"
 	}
 	return body[:i] + block + body[j+len(end):]
+}
+
+// replaceBlockBefore is replaceBlock, except that a missing block is added
+// just before the "## before" heading (if there is one), so entries made by
+// older versions get the new section in a sensible place.
+func replaceBlockBefore(body, start, end, content, heading, before string) string {
+	if strings.Contains(body, start) && strings.Contains(body, end) {
+		return replaceBlock(body, start, end, content, heading)
+	}
+	k := strings.Index(body, "\n## "+before+"\n")
+	if k < 0 {
+		return replaceBlock(body, start, end, content, heading)
+	}
+	block := "\n## " + heading + "\n\n" + start + "\n" + strings.TrimRight(content, "\n") + "\n" + end + "\n"
+	return body[:k] + block + body[k:]
 }

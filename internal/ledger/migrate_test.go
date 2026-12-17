@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -360,11 +361,11 @@ func TestCheckpoints(t *testing.T) {
 	}
 	wt := WorktreePath(l, e)
 
-	if _, err := l.SaveCheckpoint(e.ID, ""); err == nil || !strings.Contains(err.Error(), "nothing new to save") {
+	if _, err := l.SaveCheckpoint(e.ID, "", ""); err == nil || !strings.Contains(err.Error(), "nothing new to save") {
 		t.Fatalf("empty save: %v", err)
 	}
 	writeFile(t, filepath.Join(wt, "a.txt"), "one\n")
-	cp1, err := l.SaveCheckpoint(e.ID, "")
+	cp1, err := l.SaveCheckpoint(e.ID, "", "")
 	if err != nil || cp1.N != 1 || cp1.Message != "Changed 1 file: a.txt" {
 		t.Fatalf("first save: %v %+v", err, cp1)
 	}
@@ -373,7 +374,7 @@ func TestCheckpoints(t *testing.T) {
 	if err := os.Remove(filepath.Join(wt, "app.txt")); err != nil {
 		t.Fatal(err)
 	}
-	cp2, err := l.SaveCheckpoint(e.ID, "Second try")
+	cp2, err := l.SaveCheckpoint(e.ID, "Second try", "Trying the other fix")
 	if err != nil || cp2.N != 2 || len(cp2.Files) != 3 {
 		t.Fatalf("second save: %v %+v", err, cp2)
 	}
@@ -441,5 +442,81 @@ func TestPlainTime(t *testing.T) {
 		if got := PlainTime(in, now); got != want {
 			t.Errorf("PlainTime(%s) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestCommitList(t *testing.T) {
+	root := newRepo(t)
+	l := setupLedger(t, root, passingChecks)
+	e, err := l.Start(StartOptions{Title: "Commit list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := WorktreePath(l, e)
+
+	// No commits yet.
+	if e, err = l.Sync(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(e.Body, "## Commits") || !strings.Contains(e.Body, "No commits yet") {
+		t.Fatalf("new entry body:\n%s", e.Body)
+	}
+
+	// One commit through save --note, one made with plain Git and a trailer.
+	writeFile(t, filepath.Join(wt, "a.txt"), "one\ntwo\n")
+	if _, err := l.SaveCheckpoint(e.ID, "Add a", "first\n  try,  on two lines"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		writeFile(t, filepath.Join(wt, "many", fmt.Sprintf("f%02d.txt", i)), "x\n")
+	}
+	writeFile(t, filepath.Join(wt, "bin", "pic.bin"), "\x00\x01")
+	mustGit(t, wt, "add", "-A")
+	mustGit(t, wt, "commit", "-q", "-m", "Add many files", "-m", "Some details.\n\nMarkline-Note: agent did this")
+	if e, err = l.Sync(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	cps, err := l.Checkpoints(e.ID)
+	if err != nil || len(cps) != 2 {
+		t.Fatalf("checkpoints: %v %+v", err, cps)
+	}
+	if cps[0].Note != "first try, on two lines" || cps[0].Insertions != 2 || cps[0].Author != "Test" {
+		t.Fatalf("first: %+v", cps[0])
+	}
+	if cps[1].Note != "agent did this" || len(cps[1].Files) != 13 {
+		t.Fatalf("second: %+v", cps[1])
+	}
+	for _, want := range []string{
+		"_2 commits since the change started, oldest first._",
+		"1. `" + short(cps[0].SHA) + "` Add a",
+		"   - Files: `a.txt` (+2 / -0)",
+		"   - Note: first try, on two lines",
+		"   - Note: agent did this",
+		"`bin/pic.bin` (binary)",
+		"and 3 more",
+	} {
+		if !strings.Contains(e.Body, want) {
+			t.Fatalf("missing %q in:\n%s", want, e.Body)
+		}
+	}
+	if strings.Index(e.Body, "## Commits") > strings.Index(e.Body, "## Verification") {
+		t.Fatal("Commits should come before Verification")
+	}
+
+	// An entry from an older version, with no Commits block, gets one
+	// before Verification.
+	e.Body = replaceBlock(e.Body, commitStart, commitEnd, "", "Commits")
+	e.Body = strings.Replace(e.Body, "## Commits\n\n"+commitStart+"\n\n"+commitEnd+"\n\n", "", 1)
+	if strings.Contains(e.Body, commitStart) {
+		t.Fatalf("test setup failed:\n%s", e.Body)
+	}
+	if err := l.Save(e); err != nil {
+		t.Fatal(err)
+	}
+	if e, err = l.Sync(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(e.Body, "## Commits") != 1 || strings.Index(e.Body, "## Commits") > strings.Index(e.Body, "## Verification") {
+		t.Fatalf("older entry not upgraded well:\n%s", e.Body)
 	}
 }

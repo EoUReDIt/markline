@@ -28,13 +28,19 @@ Ids are `CHG-` plus at least three digits and are never reused.
 | `memory_refs` | list | Links to notes elsewhere (`[[Obsidian/Note]]`, Aletheia ids...) |
 | `created`, `updated` | string | RFC 3339 UTC times |
 
-Body sections: `## Intent`, `## Diff summary`, `## Verification`, `## Notes`.
+Body sections: `## Intent`, `## Diff summary`, `## Commits`, `## Verification`, `## Notes`.
 Markline only rewrites the text between these markers:
 
 ```
 <!-- markline:diff:start --> ... <!-- markline:diff:end -->
+<!-- markline:commits:start --> ... <!-- markline:commits:end -->
 <!-- markline:checks:start --> ... <!-- markline:checks:end -->
 ```
+
+The Commits block lists every commit between the change's base and its head
+(merges left out), read from Git on each sync. A commit's note comes from a
+`Markline-Note: ...` trailer in its message; `markline save --note` writes one.
+An entry made before this block existed gets it just before `## Verification`.
 
 If a marker is deleted, Markline adds a new block at the end instead of failing.
 

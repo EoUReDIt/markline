@@ -119,7 +119,7 @@ type FileChange struct {
 type diffState struct {
 	Head        string
 	Files       []FileChange
-	Commits     []string
+	Commits     []Checkpoint
 	Fingerprint string
 }
 
@@ -186,12 +186,8 @@ func (l *Ledger) readDiff(e *Entry) (*diffState, error) {
 	}
 	sort.Slice(st.Files, func(i, j int) bool { return st.Files[i].Path < st.Files[j].Path })
 
-	if e.Worktree != "" {
-		log, err := git(dir, "log", "--format=%h %s", e.BaseSHA+"..HEAD")
-		if err != nil {
-			return nil, err
-		}
-		st.Commits = splitLines(log)
+	if st.Commits, err = listCheckpoints(dir, e.BaseSHA); err != nil {
+		return nil, err
 	}
 	st.Fingerprint = hex.EncodeToString(fp.Sum(nil))
 	return st, nil
@@ -219,12 +215,6 @@ func (st *diffState) markdown(e *Entry) string {
 				ins, del = "-", "-"
 			}
 			fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", f.Path, ins, del, note)
-		}
-	}
-	if len(st.Commits) > 0 {
-		b.WriteString("\nCommits on the change branch:\n\n")
-		for _, c := range st.Commits {
-			fmt.Fprintf(&b, "- %s\n", c)
 		}
 	}
 	return b.String()
@@ -264,6 +254,7 @@ func (l *Ledger) syncLocked(e *Entry) (*diffState, error) {
 		e.Deletions += f.Deletions
 	}
 	e.Body = replaceBlock(e.Body, diffStart, diffEnd, st.markdown(e), "Diff summary")
+	e.Body = replaceBlockBefore(e.Body, commitStart, commitEnd, commitsMarkdown(st.Commits), "Commits", "Verification")
 	if err := l.Save(e); err != nil {
 		return nil, err
 	}
