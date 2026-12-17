@@ -302,6 +302,8 @@ markline migrate --branches --apply --actor human
 
 After that, imported changes work like any other: `sync`, `verify`, `submit`, `land`. `markline doctor` also points out worktrees Markline doesn't know about yet.
 
+To have an AI agent do the whole migration safely, give it [docs/MIGRATING.md](docs/MIGRATING.md). It's a step-by-step plan with a backup first, a dry run, the points where the agent must stop and ask you, and how to undo it.
+
 ---
 
 ## Searching past changes

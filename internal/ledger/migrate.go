@@ -167,7 +167,11 @@ func (l *Ledger) PlanMigration(includeBranches bool) ([]MigrateItem, error) {
 					} else {
 						it.Action = "import"
 						it.Title = titleFromBranch(b)
-						it.Note = ahead + " commits not in " + base + "; a worktree will be made for it"
+						word := " commits"
+						if ahead == "1" {
+							word = " commit"
+						}
+						it.Note = ahead + word + " not in " + base + "; a worktree will be made for it"
 					}
 				}
 			}
